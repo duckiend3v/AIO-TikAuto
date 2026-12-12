@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aio-tikauto-desktop"
+version = "1.0.0"
+requires-python = ">=3.11"
+dependencies = [
+    "cryptography>=43,<45",
+    "httpx[socks]>=0.27,<1",
+    "keyring>=25,<27",
+    "platformdirs>=4,<5",
+    "pydantic>=2.8,<3",
+    "pydantic-settings>=2.4,<3",
+    "PyQt6>=6.7,<7",
+    "python-dotenv>=1,<2",
+    "websockets>=12,<16",
+]
+
+[project.scripts]
+aio-tikauto-desktop = "tikauto.main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["tikauto*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
