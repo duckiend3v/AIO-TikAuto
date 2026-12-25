@@ -1,95 +1,90 @@
-"""Browser Automation Session & Manager using Chrome DevTools Protocol (CDP)."""
+"""Browser session lifecycle & singleton manager driven over CDP."""
 from __future__ import annotations
 
-import json
 import logging
 import os
-import random
-import socket
 import subprocess
 import threading
 import time
 from pathlib import Path
 from typing import Any
-import urllib.request
 
-from websockets.sync.client import connect
+from tikauto.core.browser import feed_actions
+from tikauto.core.browser.cdp import (
+    CdpConnection,
+    CdpError,
+    ProxySettings,
+    find_browser_executable,
+)
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_CHROME_PATHS = [
-    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-    r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-    os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"),
-    r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-    r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+_HIDDEN_POSITION = (-10000, -10000)
+_VISIBLE_POSITION = (120, 60)
+
+__all__ = [
+    "BrowserManager",
+    "BrowserSession",
+    "CdpConnection",
+    "CdpError",
+    "ProxySettings",
+    "find_browser_executable",
 ]
 
 
-def find_browser_executable() -> str:
-    """Find local Google Chrome or Microsoft Edge executable path."""
-    for path_str in _DEFAULT_CHROME_PATHS:
-        if path_str and Path(path_str).exists():
-            return path_str
-    raise FileNotFoundError(
-        "Không tìm thấy Google Chrome hoặc Microsoft Edge trên máy tính để khởi chạy trình duyệt."
-    )
-
-
-def get_free_port() -> int:
-    """Find a random available TCP port for Chrome remote debugging."""
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("", 0))
-        return s.getsockname()[1]
-
-
 class BrowserSession:
-    """
-    Encapsulates a dedicated Chrome browser instance with its own profile, proxy,
-    CDP connection, and instant Show/Hide (Off-screen <-> On-screen) toggling.
-    """
+    """A dedicated Chrome process with its own profile, optional proxy and CDP control."""
 
     def __init__(
         self,
         job_id: str,
         account_id: str,
         profile_dir: Path,
-        proxy_url: str | None = None,
+        proxy: ProxySettings | None = None,
         cookies: str | None = None,
         start_hidden: bool = True,
         initial_url: str = "https://www.tiktok.com/",
+        window_size: tuple[int, int] = (450, 840),
     ) -> None:
         self.job_id = job_id
         self.account_id = account_id
         self.profile_dir = profile_dir
-        self.proxy_url = proxy_url
+        self.proxy = proxy
         self.cookies = cookies
         self.start_hidden = start_hidden
         self.initial_url = initial_url or "https://www.tiktok.com/"
+        self.window_size = window_size
 
-        self.port: int = get_free_port()
         self.process: subprocess.Popen | None = None
-        self._browser_ws_url: str | None = None
-        self._browser_ws = None
-        self._page_ws = None
+        self.port: int | None = None
+        self._browser: CdpConnection | None = None
+        self._page: CdpConnection | None = None
         self._window_id: int | None = None
         self.is_visible: bool = not start_hidden
-        self._msg_id = 0
-        self._browser_lock = threading.Lock()
-        self._page_lock = threading.Lock()
+        self._auth_attempts: dict[str, int] = {}
+        self.proxy_auth_failed = False
 
-    def start(self) -> None:
-        """Launch Chrome process and establish CDP connections."""
+    def start(self, timeout: float = 20.0) -> None:
+        """Launch Chrome and connect to it. Raises CdpError if Chrome cannot be controlled."""
+        if self.proxy and self.proxy.has_auth and self.proxy.scheme.startswith("socks"):
+            raise CdpError("Chrome không hỗ trợ proxy SOCKS5 có tài khoản/mật khẩu. Hãy dùng proxy HTTP.")
+
         exe = find_browser_executable()
         self.profile_dir.mkdir(parents=True, exist_ok=True)
+        port_file = self.profile_dir / "DevToolsActivePort"
+        try:
+            port_file.unlink()
+        except FileNotFoundError:
+            pass
 
-        init_pos = "-10000,-10000" if self.start_hidden else "120,80"
+        x, y = _HIDDEN_POSITION if self.start_hidden else _VISIBLE_POSITION
+        width, height = self.window_size
         args = [
             exe,
-            f"--remote-debugging-port={self.port}",
-            f"--user-data-dir={str(self.profile_dir)}",
-            f"--window-position={init_pos}",
-            "--window-size=440,840",
+            "--remote-debugging-port=0",
+            f"--user-data-dir={self.profile_dir}",
+            f"--window-position={x},{y}",
+            f"--window-size={width},{height}",
             "--test-type",
             "--no-first-run",
             "--no-default-browser-check",
@@ -98,704 +93,117 @@ class BrowserSession:
             "--disable-infobars",
             "--disable-notifications",
             "--disable-popup-blocking",
-            self.initial_url,
+            "about:blank",
         ]
+        if self.proxy:
+            args.append(f"--proxy-server={self.proxy.server_arg}")
 
-        if self.proxy_url:
-            args.append(f"--proxy-server={self.proxy_url}")
+        logger.info("Starting browser for %s (hidden=%s, proxy=%r)", self.job_id, self.start_hidden, self.proxy)
+        self.process = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-        logger.info(
-            "Starting browser session for job %s on port %d (hidden: %s)",
-            self.job_id,
-            self.port,
-            self.start_hidden,
-        )
-        self.process = subprocess.Popen(
-            args,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-
-        # Wait for debugging port ready
-        deadline = time.monotonic() + 10.0
-        connected = False
-        while time.monotonic() < deadline:
-            try:
-                with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/json/version", timeout=1.0) as resp:
-                    data = json.loads(resp.read().decode())
-                    self._browser_ws_url = data.get("webSocketDebuggerUrl")
-                    connected = True
-                    break
-            except Exception:
-                time.sleep(0.3)
-
-        if not connected or not self._browser_ws_url:
-            self.close()
-            raise RuntimeError(f"Không thể kết nối Chrome DevTools trên cổng {self.port}.")
-
-        # Connect Browser WebSocket
-        self._browser_ws = connect(self._browser_ws_url, open_timeout=5, close_timeout=2)
-
-        # Locate active page target and connect
-        time.sleep(1.0)
-        target_id = self._get_active_target_id()
-        if target_id:
-            try:
-                res = self._send_browser_cmd("Browser.getWindowForTarget", {"targetId": target_id})
-                self._window_id = res.get("result", {}).get("windowId")
-            except Exception as e:
-                logger.warning("Could not determine browser windowId: %s", e)
-
-        # Connect page websocket
-        self._connect_page_ws()
-
-        # Inject cookies if provided
-        if self.cookies:
-            self.inject_cookies(self.cookies, redirect_url=self.initial_url)
-
-    def _get_active_target_id(self) -> str | None:
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/json/list", timeout=2.0) as resp:
-                tabs = json.loads(resp.read().decode())
-                for t in tabs:
-                    if t.get("type") == "page":
-                        return t.get("id")
+            browser_ws_url = self._wait_for_devtools(port_file, timeout)
+            self._browser = CdpConnection(browser_ws_url, f"{self.job_id}/browser")
+            target_id = self._first_page_target()
+            self._window_id = self._browser.call("Browser.getWindowForTarget", {"targetId": target_id}).get("windowId")
+            self._page = CdpConnection(
+                f"ws://127.0.0.1:{self.port}/devtools/page/{target_id}", f"{self.job_id}/page"
+            )
+            self._page.call("Page.enable")
+            self._page.call("Network.enable")
+            if self.proxy and self.proxy.has_auth:
+                self._enable_proxy_auth()
+            if self.cookies:
+                self.inject_cookies(self.cookies)
+            self.navigate(self.initial_url, wait=(self.initial_url == "about:blank"))
         except Exception:
-            pass
-        return None
+            self.close()
+            raise
 
-    def _connect_page_ws(self) -> None:
-        try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/json/list", timeout=2.0) as resp:
-                tabs = json.loads(resp.read().decode())
-                page_tabs = [
-                    t for t in tabs if t.get("type") == "page" and t.get("webSocketDebuggerUrl")
-                ]
-                chosen = next(
-                    (t for t in page_tabs if "tiktok.com" in str(t.get("url", "")).lower()),
-                    page_tabs[0] if page_tabs else None,
+    def _wait_for_devtools(self, port_file: Path, timeout: float) -> str:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if self.process is not None and self.process.poll() is not None:
+                raise CdpError(
+                    "Chrome đã thoát ngay khi mở. Thường là do Profile này đang mở ở một cửa sổ "
+                    "Chrome khác; hãy đóng cửa sổ đó rồi thử lại."
                 )
-                if chosen:
-                    self._page_ws = connect(
-                        chosen["webSocketDebuggerUrl"], open_timeout=5, close_timeout=2
-                    )
-        except Exception as e:
-            logger.warning("Failed to connect page websocket: %s", e)
-
-    def _send_ws_cmd(
-        self,
-        ws: Any,
-        lock: threading.Lock,
-        method: str,
-        params: dict[str, Any] | None = None,
-        timeout: float = 5.0,
-        max_frames: int = 50,
-    ) -> dict[str, Any]:
-        """Send a CDP command and filter frames by command id to skip async events."""
-        with lock:
-            self._msg_id += 1
-            cmd_id = self._msg_id
-            msg: dict[str, Any] = {"id": cmd_id, "method": method}
-            if params is not None:
-                msg["params"] = params
-            ws.send(json.dumps(msg))
-
-            deadline = time.monotonic() + timeout
-            for _ in range(max_frames):
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    break
-                raw = ws.recv(timeout=remaining)
-                data = json.loads(raw)
-                if data.get("id") == cmd_id:
-                    return data
-        return {}
-
-    def _send_browser_cmd(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
-        if not self._browser_ws:
-            return {}
-        try:
-            return self._send_ws_cmd(self._browser_ws, self._browser_lock, method, params)
-        except Exception as e:
-            logger.debug("Browser command '%s' failed: %s", method, e)
-            return {}
-
-    def _send_page_cmd(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
-        for attempt in range(2):
-            if not self._page_ws:
-                self._connect_page_ws()
-            if not self._page_ws:
-                return {}
             try:
-                return self._send_ws_cmd(self._page_ws, self._page_lock, method, params)
-            except Exception as e:
-                logger.debug("Page command '%s' failed (attempt %d): %s", method, attempt + 1, e)
-                if self._page_ws:
-                    try:
-                        self._page_ws.close()
-                    except Exception:
-                        pass
-                    self._page_ws = None
-        return {}
+                lines = port_file.read_text(encoding="utf-8").splitlines()
+            except OSError:
+                lines = []
+            if len(lines) >= 2 and lines[0].strip().isdigit():
+                self.port = int(lines[0].strip())
+                return f"ws://127.0.0.1:{self.port}{lines[1].strip()}"
+            time.sleep(0.2)
+        raise CdpError("Không kết nối được Chrome DevTools (hết thời gian chờ).")
 
-    def set_visible(self, visible: bool) -> bool:
-        """Move browser window onto the screen or hide it off-screen."""
-        if not self._window_id or not self._browser_ws:
-            return False
+    def _first_page_target(self) -> str:
+        assert self._browser is not None
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline:
+            targets = self._browser.call("Target.getTargets").get("targetInfos", [])
+            for t in targets:
+                if t.get("type") == "page":
+                    return str(t["targetId"])
+            time.sleep(0.2)
+        raise CdpError("Không tìm thấy tab nào trong Chrome.")
 
-        if visible:
-            bounds = {"left": 140, "top": 80, "width": 450, "height": 840, "windowState": "normal"}
-        else:
-            bounds = {"left": -10000, "top": -10000, "width": 450, "height": 840, "windowState": "normal"}
+    def _enable_proxy_auth(self) -> None:
+        """Answer proxy authentication challenges with the stored credentials."""
+        page = self._page
+        proxy = self.proxy
+        assert page is not None and proxy is not None
 
-        try:
-            self._send_browser_cmd("Browser.setWindowBounds", {
-                "windowId": self._window_id,
-                "bounds": bounds,
-            })
-            self.is_visible = visible
-            logger.info("Browser session %s visibility set to %s", self.job_id, visible)
-            return True
-        except Exception as e:
-            logger.error("Failed to set browser visibility: %s", e)
-            return False
+        def on_paused(params: dict[str, Any]) -> None:
+            page.send_nowait("Fetch.continueRequest", {"requestId": params["requestId"]})
 
-    def toggle_visibility(self) -> bool:
-        """Toggle between visible and off-screen hidden mode."""
-        self.set_visible(not self.is_visible)
-        return self.is_visible
-
-    def navigate(self, url: str) -> None:
-        """Navigate page to target URL."""
-        self._send_page_cmd("Page.navigate", {"url": url})
-
-    def evaluate_js(self, expression: str, await_promise: bool = False) -> Any:
-        """Evaluate JavaScript expression in page context and return its value."""
-        params: dict[str, Any] = {
-            "expression": expression,
-            "returnByValue": True,
-        }
-        if await_promise:
-            params["awaitPromise"] = True
-        resp = self._send_page_cmd("Runtime.evaluate", params)
-        result_obj = resp.get("result", {}).get("result", {})
-        if "value" in result_obj:
-            return result_obj["value"]
-        return None
-
-    def get_current_url(self) -> str:
-        """Return the current page location URL."""
-        val = self.evaluate_js("window.location.href")
-        return str(val or "")
-
-    def inject_cookies(self, cookie_string: str, redirect_url: str | None = None) -> None:
-        """Inject raw cookie string into the browser session via CDP and reload."""
-        self._send_page_cmd("Network.enable")
-        parts = cookie_string.split(";")
-        injected = 0
-        for part in parts:
-            if "=" in part:
-                name, val = part.strip().split("=", 1)
-                name = name.strip()
-                val = val.strip()
-                if name:
-                    self._send_page_cmd("Network.setCookie", {
-                        "name": name,
-                        "value": val,
-                        "domain": ".tiktok.com",
-                        "path": "/",
-                    })
-                    injected += 1
-        if injected > 0:
-            logger.info("Injected %d cookies into Chrome session for %s", injected, self.job_id)
-            time.sleep(0.5)
-            self.navigate(redirect_url or self.initial_url)
-
-    def dismiss_popups(self) -> None:
-        """Dismiss guest login modals or overlay close buttons without changing URL."""
-        script = """
-        (() => {
-            const closeBtns = document.querySelectorAll(
-                'div[data-e2e="modal-close-inner-button"], ' +
-                'button[data-e2e="modal-close-inner-button"], ' +
-                'button[aria-label="Close"], ' +
-                '[data-e2e="close-icon"], ' +
-                'svg[class*="close"]'
-            );
-            closeBtns.forEach(btn => {
-                try { btn.click(); } catch (e) {}
-            });
-        })()
-        """
-        self._send_page_cmd("Runtime.evaluate", {"expression": script})
-
-    def ensure_for_you_feed(self) -> bool:
-        """Dismiss popups and keep the browser on the TikTok For You feed (/foryou or /)."""
-        pathname = str(self.evaluate_js("window.location.pathname || ''") or "").strip()
-        if pathname not in ("", "/", "/foryou"):
-            nav_pos = self.evaluate_js("""
-            (() => {
-                const selectors = [
-                    'a[data-e2e="nav-foryou"]',
-                    'a[href="/foryou"]',
-                    'a[href="/"]'
-                ];
-                for (const sel of selectors) {
-                    const el = document.querySelector(sel);
-                    if (el) {
-                        const r = el.getBoundingClientRect();
-                        if (r.width > 0 && r.height > 0) {
-                            return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-                        }
+        def on_auth(params: dict[str, Any]) -> None:
+            request_id = params["requestId"]
+            if params.get("authChallenge", {}).get("source") != "Proxy":
+                response = {"response": "Default"}
+            else:
+                attempts = self._auth_attempts.pop(request_id, 0) + 1
+                if attempts > 1 or self.proxy_auth_failed:
+                    if not self.proxy_auth_failed:
+                        logger.warning("Proxy rejected credentials for %s", self.job_id)
+                    self.proxy_auth_failed = True
+                    response = {"response": "CancelAuth"}
+                else:
+                    self._auth_attempts[request_id] = attempts
+                    response = {
+                        "response": "ProvideCredentials",
+                        "username": proxy.username,
+                        "password": proxy.password,
                     }
-                }
-                return null;
-            })()
-            """)
-            if isinstance(nav_pos, dict):
-                self.click_at(nav_pos["x"], nav_pos["y"])
-                time.sleep(2.0)
-                pathname = str(self.evaluate_js("window.location.pathname || ''") or "").strip()
+            page.send_nowait(
+                "Fetch.continueWithAuth", {"requestId": request_id, "authChallengeResponse": response}
+            )
 
-            if pathname not in ("", "/", "/foryou"):
-                self.navigate("https://www.tiktok.com/foryou")
-                time.sleep(2.5)
-                pathname = str(self.evaluate_js("window.location.pathname || ''") or "").strip()
+        page.on("Fetch.requestPaused", on_paused)
+        page.on("Fetch.authRequired", on_auth)
+        page.call("Fetch.enable", {"handleAuthRequests": True, "patterns": [{"urlPattern": "*"}]})
 
-        self.dismiss_popups()
-        return pathname in ("", "/", "/foryou")
-
-    def scroll_page(self, delta_y: int = 900, container_selector: str | None = None) -> None:
-        """Scroll either a scrollable container element (e.g., modal) or the main window."""
-        self.dismiss_popups()
-        scroll_px = int(delta_y)
-        if container_selector:
-            sel_json = json.dumps(container_selector)
-            script = f"""
-            (() => {{
-                const containers = document.querySelectorAll({sel_json});
-                for (const el of containers) {{
-                    if (el.scrollHeight > el.clientHeight + 20) {{
-                        el.scrollBy({{ top: {scroll_px}, behavior: 'smooth' }});
-                        return true;
-                    }}
-                }}
-                window.scrollBy({{ top: {scroll_px}, behavior: 'smooth' }});
-                return false;
-            }})()
-            """
-        else:
-            script = f"""
-            (() => {{
-                window.scrollBy({{ top: {scroll_px}, behavior: 'smooth' }});
-            }})()
-            """
-        self._send_page_cmd("Runtime.evaluate", {"expression": script})
-
-    def press_key(self, key: str, code: str, vk_code: int) -> None:
-        """Dispatch a trusted keyboard key press (rawKeyDown + keyUp) via CDP."""
-        self._send_page_cmd("Input.dispatchKeyEvent", {
-            "type": "rawKeyDown",
-            "windowsVirtualKeyCode": vk_code,
-            "code": code,
-            "key": key,
-        })
-        time.sleep(0.05)
-        self._send_page_cmd("Input.dispatchKeyEvent", {
-            "type": "keyUp",
-            "windowsVirtualKeyCode": vk_code,
-            "code": code,
-            "key": key,
-        })
-
-    def click_at(self, x: float, y: float) -> None:
-        """Dispatch a trusted mouse click at viewport coordinates (x, y) via CDP."""
-        px = float(x)
-        py = float(y)
-        self._send_page_cmd("Input.dispatchMouseEvent", {
-            "type": "mouseMoved",
-            "x": px,
-            "y": py,
-        })
-        time.sleep(0.04)
-        self._send_page_cmd("Input.dispatchMouseEvent", {
-            "type": "mousePressed",
-            "x": px,
-            "y": py,
-            "button": "left",
-            "clickCount": 1,
-        })
-        time.sleep(0.05)
-        self._send_page_cmd("Input.dispatchMouseEvent", {
-            "type": "mouseReleased",
-            "x": px,
-            "y": py,
-            "button": "left",
-            "clickCount": 1,
-        })
-
-    def insert_text(self, text: str) -> None:
-        """Insert Unicode/emoji text at current focus via CDP Input.insertText."""
-        self._send_page_cmd("Input.insertText", {"text": text})
-
-    def _has_login_modal(self) -> bool:
-        """Check whether TikTok is currently blocking interaction with a login prompt."""
-        script = """
-        (() => {
-            const modal = document.querySelector(
-                'div[data-e2e="login-modal"], #login-modal, div[id*="login-modal"]'
-            );
-            if (modal) {
-                const r = modal.getBoundingClientRect();
-                if (r.width > 0 && r.height > 0) return true;
-            }
-            const dialogs = document.querySelectorAll('div[role="dialog"]');
-            for (const d of dialogs) {
-                const r = d.getBoundingClientRect();
-                if (r.width > 0 && r.height > 0) {
-                    const txt = (d.innerText || '').toLowerCase();
-                    if (txt.includes('log in to tiktok') || txt.includes('đăng nhập vào tiktok')) {
-                        return true;
-                    }
-                }
-            }
-            return false;
-        })()
-        """
-        return bool(self.evaluate_js(script))
-
-    def scroll_next_video(self) -> None:
-        """Simulate scrolling to the next video in the TikTok feed."""
-        self.ensure_for_you_feed()
-
-        # Method 1: Key dispatch ArrowDown
-        self.press_key("ArrowDown", "ArrowDown", 40)
-
-        # Method 2: Smooth scroll container or window
-        script = """
-        (() => {
-            window.scrollBy({ top: window.innerHeight * 0.9, behavior: 'smooth' });
-        })()
-        """
-        self._send_page_cmd("Runtime.evaluate", {"expression": script})
-
-    def click_like(self) -> bool:
-        """
-        Locate the visible like button closest to viewport vertical center,
-        click it via trusted CDP mouse events, and verify liked state.
-        """
-        self.ensure_for_you_feed()
-
-        locate_script = """
-        (() => {
-            const centerY = window.innerHeight / 2;
-            const raw = Array.from(document.querySelectorAll(
-                'span[data-e2e="like-icon"], [data-e2e="feed-like-icon"], ' +
-                'button[aria-label*="Like" i], button[aria-label*="Thích" i]'
-            ));
-            let best = null;
-            let bestDist = Infinity;
-            for (const el of raw) {
-                const target = el.closest('button') || el;
-                const r = target.getBoundingClientRect();
-                if (r.width <= 0 || r.height <= 0) continue;
-                if (r.bottom <= 0 || r.top >= window.innerHeight) continue;
-                const cy = (r.top + r.bottom) / 2;
-                const dist = Math.abs(cy - centerY);
-                if (dist < bestDist) {
-                    bestDist = dist;
-                    best = target;
-                }
-            }
-            if (!best) return null;
-
-            const isActive = (node) => {
-                if (node.getAttribute('aria-pressed') === 'true') return true;
-                const nodes = [node, ...node.querySelectorAll('svg, path, span')];
-                for (const n of nodes) {
-                    const fillAttr = (n.getAttribute && (n.getAttribute('fill') || '')).toLowerCase();
-                    if (fillAttr.includes('fe2c55') || fillAttr.includes('ff3b5c')) return true;
-                    const st = window.getComputedStyle(n);
-                    const c = (st.color || '') + ' ' + (st.fill || '');
-                    if (c.includes('254, 44, 85') || c.includes('255, 59, 92')) return true;
-                }
-                return false;
-            };
-
-            const r = best.getBoundingClientRect();
-            return {
-                x: r.left + r.width / 2,
-                y: r.top + r.height / 2,
-                alreadyLiked: isActive(best)
-            };
-        })()
-        """
-
-        info = self.evaluate_js(locate_script)
-        if not isinstance(info, dict):
-            return False
-        if info.get("alreadyLiked"):
-            return True
-
-        self.click_at(info["x"], info["y"])
-        time.sleep(0.6)
-
-        if self._has_login_modal():
-            self.dismiss_popups()
-            return False
-
-        after = self.evaluate_js(locate_script)
-        if isinstance(after, dict) and after.get("alreadyLiked"):
-            return True
-
-        # Fallback: TikTok Web shortcut 'L' toggles like on active feed video
-        self.press_key("l", "KeyL", 76)
-        time.sleep(0.6)
-
-        if self._has_login_modal():
-            self.dismiss_popups()
-            return False
-
-        after_key = self.evaluate_js(locate_script)
-        return bool(isinstance(after_key, dict) and after_key.get("alreadyLiked"))
-
-    def post_comment(self, comment_text: str) -> bool:
-        """
-        Open the comment drawer if hidden, focus the comment editor with a trusted
-        mouse click, insert text via CDP, submit, and close the drawer cleanly.
-        """
-        self.ensure_for_you_feed()
-
-        find_input_script = """
-        (() => {
-            const selectors = [
-                'div[data-e2e="comment-input"] div[contenteditable="true"]',
-                'div[data-e2e="comment-input"] .public-DraftEditor-content',
-                'div[data-e2e="comment-input"]',
-                'div[contenteditable="true"][role="textbox"]'
-            ];
-            for (const sel of selectors) {
-                const els = document.querySelectorAll(sel);
-                for (const el of els) {
-                    const r = el.getBoundingClientRect();
-                    if (r.width > 20 && r.height > 10 && r.bottom > 0 && r.top < window.innerHeight) {
-                        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-                    }
-                }
-            }
-            return null;
-        })()
-        """
-
-        find_trigger_script = """
-        (() => {
-            const centerY = window.innerHeight / 2;
-            const raw = Array.from(document.querySelectorAll(
-                'span[data-e2e="comment-icon"], [data-e2e="browse-comment-icon"], ' +
-                'button[aria-label*="comment" i], button[aria-label*="bình luận" i]'
-            ));
-            let best = null;
-            let bestDist = Infinity;
-            for (const el of raw) {
-                const target = el.closest('button') || el;
-                const r = target.getBoundingClientRect();
-                if (r.width <= 0 || r.height <= 0) continue;
-                if (r.bottom <= 0 || r.top >= window.innerHeight) continue;
-                const dist = Math.abs((r.top + r.bottom) / 2 - centerY);
-                if (dist < bestDist) {
-                    bestDist = dist;
-                    best = target;
-                }
-            }
-            if (!best) return null;
-            const r = best.getBoundingClientRect();
-            return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-        })()
-        """
-
-        opened_drawer = False
-        input_pos = self.evaluate_js(find_input_script)
-
-        if not isinstance(input_pos, dict):
-            trigger_pos = self.evaluate_js(find_trigger_script)
-            if not isinstance(trigger_pos, dict):
-                return False
-            self.click_at(trigger_pos["x"], trigger_pos["y"])
-            opened_drawer = True
-
-            deadline = time.monotonic() + 3.5
-            while time.monotonic() < deadline:
-                time.sleep(0.25)
-                if self._has_login_modal():
-                    self.dismiss_popups()
-                    return False
-                input_pos = self.evaluate_js(find_input_script)
-                if isinstance(input_pos, dict):
-                    break
-
-        if not isinstance(input_pos, dict):
-            return False
-
-        # Trusted click inside the comment box to activate Draft.js / Lexical editor
-        self.click_at(input_pos["x"], input_pos["y"])
-        time.sleep(0.2)
-
-        if self._has_login_modal():
-            self.dismiss_popups()
-            return False
-
-        self.insert_text(comment_text)
-        time.sleep(0.3)
-
-        has_text_script = """
-        (() => {
-            const selectors = [
-                'div[data-e2e="comment-input"] div[contenteditable="true"]',
-                'div[data-e2e="comment-input"] .public-DraftEditor-content',
-                'div[data-e2e="comment-input"]',
-                'div[contenteditable="true"][role="textbox"]'
-            ];
-            for (const sel of selectors) {
-                const els = document.querySelectorAll(sel);
-                for (const el of els) {
-                    const r = el.getBoundingClientRect();
-                    if (r.width > 20 && r.height > 10) {
-                        const txt = (el.innerText || el.textContent || '').trim();
-                        if (txt.length > 0) return txt;
-                    }
-                }
-            }
-            return '';
-        })()
-        """
-        typed_val = str(self.evaluate_js(has_text_script) or "").strip()
-        if not typed_val:
-            clean_text = json.dumps(comment_text)
-            fallback_type = f"""
-            (() => {{
-                const el = document.querySelector(
-                    'div[data-e2e="comment-input"] div[contenteditable="true"], ' +
-                    'div[data-e2e="comment-input"] .public-DraftEditor-content, ' +
-                    'div[contenteditable="true"][role="textbox"]'
-                );
-                if (!el) return false;
-                el.focus();
-                document.execCommand('insertText', false, {clean_text});
-                el.dispatchEvent(new Event('input', {{ bubbles: true }}));
-                return (el.innerText || el.textContent || '').trim().length > 0;
-            }})()
-            """
-            if not self.evaluate_js(fallback_type):
-                if opened_drawer:
-                    self._close_comment_drawer()
-                return False
-            time.sleep(0.25)
-
-        find_post_btn_script = """
-        (() => {
-            const selectors = [
-                'div[data-e2e="comment-post"]',
-                'button[data-e2e="comment-post"]'
-            ];
-            for (const sel of selectors) {
-                const el = document.querySelector(sel);
-                if (el) {
-                    const r = el.getBoundingClientRect();
-                    if (r.width > 0 && r.height > 0) {
-                        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-                    }
-                }
-            }
-            const btns = Array.from(document.querySelectorAll('div[role="button"], button'));
-            for (const b of btns) {
-                const label = (b.textContent || '').trim().toLowerCase();
-                if (label === 'post' || label === 'đăng') {
-                    const r = b.getBoundingClientRect();
-                    if (r.width > 0 && r.height > 0) {
-                        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-                    }
-                }
-            }
-            return null;
-        })()
-        """
-
-        post_pos = self.evaluate_js(find_post_btn_script)
-        if isinstance(post_pos, dict):
-            self.click_at(post_pos["x"], post_pos["y"])
-        else:
-            self.press_key("Enter", "Enter", 13)
-
-        time.sleep(0.9)
-
-        if self._has_login_modal():
-            self.dismiss_popups()
-            return False
-
-        # Verify submission: input cleared or comment text appeared in list
-        clean_snippet = json.dumps(comment_text[:30])
-        verify_script = f"""
-        (() => {{
-            const input = document.querySelector(
-                'div[data-e2e="comment-input"] div[contenteditable="true"], ' +
-                'div[data-e2e="comment-input"] .public-DraftEditor-content, ' +
-                'div[contenteditable="true"][role="textbox"]'
-            );
-            const cur = input ? (input.innerText || input.textContent || '').trim() : '';
-            if (!cur || cur === 'Add comment...' || cur === 'Thêm bình luận...') return true;
-            const listTxt = Array.from(document.querySelectorAll('[data-e2e="comment-level-1"]'))
-                .map(n => n.textContent || '').join(' ');
-            return listTxt.includes({clean_snippet});
-        }})()
-        """
-        submitted = bool(self.evaluate_js(verify_script))
-
-        if opened_drawer:
-            self._close_comment_drawer()
-
-        return submitted
-
-    def _close_comment_drawer(self) -> None:
-        """Close the comment panel/drawer so vertical feed scrolling keeps working."""
-        close_script = """
-        (() => {
-            const btn = document.querySelector(
-                'button[data-e2e="browse-close"], ' +
-                'div[data-e2e="browse-close"], ' +
-                'div[class*="DivCommentContainer"] button[aria-label="Close"]'
-            );
-            if (btn) {
-                btn.click();
-                return true;
-            }
-            return false;
-        })()
-        """
-        closed = bool(self.evaluate_js(close_script))
-        if not closed:
-            self.press_key("Escape", "Escape", 27)
-        time.sleep(0.3)
+    @property
+    def is_alive(self) -> bool:
+        return (
+            self.process is not None
+            and self.process.poll() is None
+            and self._page is not None
+            and not self._page.closed
+        )
 
     def close(self) -> None:
-        """Safely terminate browser process and close sockets."""
-        if self._page_ws:
-            try:
-                self._page_ws.close()
-            except Exception:
-                pass
-            self._page_ws = None
-
-        if self._browser_ws:
-            try:
-                self._browser_ws.close()
-            except Exception:
-                pass
-            self._browser_ws = None
-
+        """Close the CDP connections and terminate Chrome."""
+        for conn in (self._page, self._browser):
+            if conn is not None:
+                conn.close()
+        self._page = None
+        self._browser = None
         if self.process:
             try:
                 self.process.terminate()
-                self.process.wait(timeout=2.0)
+                self.process.wait(timeout=3.0)
             except Exception:
                 try:
                     self.process.kill()
@@ -803,23 +211,262 @@ class BrowserSession:
                     pass
             self.process = None
 
+    def detach(self) -> None:
+        """Disconnect CDP but leave Chrome open for the user."""
+        for conn in (self._page, self._browser):
+            if conn is not None:
+                conn.close()
+        self._page = None
+        self._browser = None
+
+    def page_call(self, method: str, params: dict[str, Any] | None = None, timeout: float = 10.0) -> dict[str, Any]:
+        if self._page is None:
+            raise CdpError("Chưa kết nối tới tab Chrome.")
+        return self._page.call(method, params, timeout)
+
+    def set_visible(self, visible: bool) -> bool:
+        """Move the window onto the screen or off-screen."""
+        if self._window_id is None or self._browser is None:
+            return False
+        x, y = _VISIBLE_POSITION if visible else _HIDDEN_POSITION
+        width, height = self.window_size
+        try:
+            self._browser.call("Browser.setWindowBounds", {
+                "windowId": self._window_id,
+                "bounds": {"left": x, "top": y, "width": width, "height": height, "windowState": "normal"},
+            })
+        except CdpError as exc:
+            logger.warning("Failed to set browser visibility: %s", exc)
+            return False
+        self.is_visible = visible
+        return True
+
+    def toggle_visibility(self) -> bool:
+        self.set_visible(not self.is_visible)
+        return self.is_visible
+
+    def navigate(self, url: str, wait: bool = True, timeout: float = 30.0) -> None:
+        """Navigate and, by default, wait until the document has finished loading."""
+        result = self.page_call("Page.navigate", {"url": url}, timeout=timeout)
+        if result.get("errorText"):
+            raise CdpError(f"Không mở được {url}: {result['errorText']}")
+        if wait:
+            self.wait_for_load(timeout)
+
+    def wait_for_load(self, timeout: float = 30.0) -> bool:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if self.evaluate_js("document.readyState") == "complete":
+                return True
+            time.sleep(0.3)
+        return False
+
+    def evaluate_js(self, expression: str, await_promise: bool = False) -> Any:
+        """Evaluate JavaScript in the page and return its value, or None if it failed."""
+        try:
+            result = self.page_call("Runtime.evaluate", {
+                "expression": expression,
+                "returnByValue": True,
+                "awaitPromise": await_promise,
+            })
+        except CdpError as exc:
+            logger.debug("evaluate_js failed: %s", exc)
+            return None
+        if "exceptionDetails" in result:
+            logger.debug("evaluate_js raised in page: %s", result["exceptionDetails"].get("text"))
+            return None
+        return result.get("result", {}).get("value")
+
+    def get_current_url(self) -> str:
+        try:
+            history = self.page_call("Page.getNavigationHistory")
+            entries = history.get("entries", [])
+            return str(entries[history.get("currentIndex", -1)].get("url", "")) if entries else ""
+        except (CdpError, IndexError):
+            return ""
+
+    def get_cookies(self, urls: list[str]) -> list[dict[str, Any]]:
+        return self.page_call("Network.getCookies", {"urls": urls}).get("cookies", [])
+
+    def inject_cookies(self, cookie_string: str, domain: str = ".tiktok.com") -> int:
+        """Set cookies from a raw ``name=value; name2=value2`` string."""
+        injected = 0
+        for part in cookie_string.split(";"):
+            name, sep, value = part.strip().partition("=")
+            if sep and name.strip():
+                self.page_call("Network.setCookie", {
+                    "name": name.strip(),
+                    "value": value.strip(),
+                    "domain": domain,
+                    "path": "/",
+                    "secure": True,
+                })
+                injected += 1
+        logger.info("Injected %d cookies into %s", injected, self.job_id)
+        return injected
+
+    def click_at(self, x: float, y: float) -> None:
+        """Dispatch a real mouse click at viewport coordinates."""
+        for event_type in ("mouseMoved", "mousePressed", "mouseReleased"):
+            params: dict[str, Any] = {"type": event_type, "x": float(x), "y": float(y)}
+            if event_type != "mouseMoved":
+                params.update(button="left", clickCount=1)
+            self.page_call("Input.dispatchMouseEvent", params)
+            time.sleep(0.05)
+
+    def insert_text(self, text: str) -> None:
+        """Insert text at the focused element, as if typed or pasted."""
+        self.page_call("Input.insertText", {"text": text})
+
+    def press_enter(self) -> None:
+        for event_type in ("rawKeyDown", "char", "keyUp"):
+            params: dict[str, Any] = {
+                "type": event_type,
+                "key": "Enter",
+                "code": "Enter",
+                "windowsVirtualKeyCode": 13,
+            }
+            if event_type == "char":
+                params["text"] = "\r"
+            self.page_call("Input.dispatchKeyEvent", params)
+
+    def press_key(self, key: str, code: str, vk_code: int) -> None:
+        """Dispatch a trusted keyboard key press (rawKeyDown + keyUp) via CDP."""
+        self.page_call("Input.dispatchKeyEvent", {
+            "type": "rawKeyDown",
+            "windowsVirtualKeyCode": vk_code,
+            "code": code,
+            "key": key,
+        })
+        time.sleep(0.05)
+        self.page_call("Input.dispatchKeyEvent", {
+            "type": "keyUp",
+            "windowsVirtualKeyCode": vk_code,
+            "code": code,
+            "key": key,
+        })
+
+    # -- Delegated TikTok feed helpers -------------------------------------
+
+    def dismiss_popups(self) -> None:
+        feed_actions.dismiss_popups(self)
+
+    def ensure_for_you_feed(self) -> bool:
+        return feed_actions.ensure_for_you_feed(self)
+
+    def scroll_page(self, delta_y: int = 900, container_selector: str | None = None) -> None:
+        feed_actions.scroll_page(self, delta_y=delta_y, container_selector=container_selector)
+
+    def _has_login_modal(self) -> bool:
+        return feed_actions.has_login_modal(self)
+
+    def has_captcha(self) -> bool:
+        return feed_actions.has_captcha(self)
+
+    def scroll_next_video(self) -> None:
+        feed_actions.scroll_next_video(self)
+
+    def click_like(self) -> bool:
+        return feed_actions.click_like(self)
+
+    def post_comment(self, comment_text: str) -> bool:
+        return feed_actions.post_comment(self, comment_text)
+
+    def _close_comment_drawer(self) -> None:
+        feed_actions.close_comment_drawer(self)
+
+
+def _profile_key(profile_dir: Path) -> str:
+    return os.path.normcase(os.path.abspath(str(profile_dir)))
+
+
+def _terminate_profile_browsers(profile_dir: Path) -> bool:
+    """Stop any orphaned Chrome/Edge processes holding ``profile_dir`` (Windows)."""
+    if os.name != "nt":
+        return False
+    target = str(profile_dir.resolve()).replace("'", "''")
+    ps_script = (
+        "$p = '" + target + "'; "
+        "$procs = Get-CimInstance Win32_Process -Filter \"Name='chrome.exe' OR Name='msedge.exe'\" "
+        "| Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($p, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 }; "
+        "$killed = 0; "
+        "foreach ($proc in $procs) { try { Stop-Process -Id $proc.ProcessId -Force -ErrorAction Stop; $killed++ } catch {} }; "
+        "Write-Output $killed"
+    )
+    try:
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_script],
+            capture_output=True,
+            text=True,
+            timeout=8,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        return res.returncode == 0 and any(ch.isdigit() and ch != "0" for ch in (res.stdout or ""))
+    except Exception:
+        return False
+
 
 class BrowserManager:
-    """Singleton registry tracking active browser sessions by job_id."""
+    """Singleton registry tracking browser sessions by job id."""
 
     _instance: BrowserManager | None = None
+    _instance_lock = threading.Lock()
 
     def __init__(self) -> None:
         self._sessions: dict[str, BrowserSession] = {}
+        self._manual_processes: dict[str, subprocess.Popen] = {}
+        self._lock = threading.RLock()
         base_dir = Path(os.path.expandvars(r"%LOCALAPPDATA%\AIO-TikAuto\profiles"))
         base_dir.mkdir(parents=True, exist_ok=True)
         self._profiles_base = base_dir
 
     @classmethod
     def get_instance(cls) -> BrowserManager:
-        if cls._instance is None:
-            cls._instance = BrowserManager()
-        return cls._instance
+        with cls._instance_lock:
+            if cls._instance is None:
+                cls._instance = BrowserManager()
+            return cls._instance
+
+    def profile_dir(self, account_id: str) -> Path:
+        clean_id = "".join(c if c.isalnum() or c in "._-" else "_" for c in account_id) or "default"
+        return self._profiles_base / clean_id
+
+    def _release_profile(self, profile_dir: Path, *, exclude_job_id: str | None = None) -> None:
+        """Close any active managed/manual browser holding the same profile directory."""
+        key = _profile_key(profile_dir)
+        closed_any = False
+
+        with self._lock:
+            conflicting_ids = [
+                jid
+                for jid, sess in self._sessions.items()
+                if jid != exclude_job_id and _profile_key(sess.profile_dir) == key
+            ]
+            conflicting_sessions = [self._sessions.pop(jid) for jid in conflicting_ids]
+            manual_proc = self._manual_processes.pop(key, None)
+
+        for sess in conflicting_sessions:
+            logger.info("Closing conflicting session %s sharing profile %s", sess.job_id, profile_dir)
+            try:
+                sess.close()
+                closed_any = True
+            except Exception:
+                pass
+
+        if manual_proc is not None and manual_proc.poll() is None:
+            logger.info("Closing manual browser holding profile %s", profile_dir)
+            try:
+                manual_proc.terminate()
+                manual_proc.wait(timeout=3.0)
+            except Exception:
+                try:
+                    manual_proc.kill()
+                except Exception:
+                    pass
+            closed_any = True
+
+        if closed_any:
+            time.sleep(0.6)
 
     def start_session(
         self,
@@ -829,61 +476,104 @@ class BrowserManager:
         cookies: str | None = None,
         start_hidden: bool = True,
         initial_url: str = "https://www.tiktok.com/",
+        *,
+        proxy: ProxySettings | None = None,
+        window_size: tuple[int, int] = (450, 840),
+        reuse: bool = False,
     ) -> BrowserSession:
-        """Create and start a new browser session for a specific worker job."""
-        if job_id in self._sessions:
-            self.close_session(job_id)
+        """Start a browser session, or return the live one for ``job_id`` when ``reuse`` is set."""
+        profile_dir = self.profile_dir(account_id)
+        with self._lock:
+            existing = self._sessions.get(job_id)
+            if existing is not None:
+                if reuse and existing.is_alive:
+                    return existing
+                self._sessions.pop(job_id, None)
+                existing.close()
 
-        clean_id = account_id.replace(":", "_").replace("/", "_")
-        profile_dir = self._profiles_base / clean_id
+        self._release_profile(profile_dir, exclude_job_id=job_id)
+
+        if proxy is None and proxy_url:
+            proxy = ProxySettings.from_url(proxy_url)
 
         session = BrowserSession(
             job_id=job_id,
             account_id=account_id,
             profile_dir=profile_dir,
-            proxy_url=proxy_url,
+            proxy=proxy,
             cookies=cookies,
             start_hidden=start_hidden,
             initial_url=initial_url,
+            window_size=window_size,
         )
-        session.start()
-        self._sessions[job_id] = session
+        try:
+            session.start()
+        except CdpError:
+            # Recover if an orphaned Chrome/Edge process from an earlier run still locks profile_dir
+            if _terminate_profile_browsers(profile_dir):
+                time.sleep(0.8)
+                session = BrowserSession(
+                    job_id=job_id,
+                    account_id=account_id,
+                    profile_dir=profile_dir,
+                    proxy=proxy,
+                    cookies=cookies,
+                    start_hidden=start_hidden,
+                    initial_url=initial_url,
+                    window_size=window_size,
+                )
+                session.start()
+            else:
+                raise
+
+        with self._lock:
+            self._sessions[job_id] = session
         return session
 
     def get_session(self, job_id: str) -> BrowserSession | None:
-        return self._sessions.get(job_id)
+        with self._lock:
+            return self._sessions.get(job_id)
 
     def has_session(self, job_id: str) -> bool:
-        return job_id in self._sessions and self._sessions[job_id].process is not None
+        session = self.get_session(job_id)
+        return session is not None and session.is_alive
 
     def is_visible(self, job_id: str) -> bool:
-        session = self._sessions.get(job_id)
+        session = self.get_session(job_id)
         return session.is_visible if session else False
 
     def toggle_visibility(self, job_id: str) -> bool:
-        session = self._sessions.get(job_id)
-        if session:
-            return session.toggle_visibility()
-        return False
+        session = self.get_session(job_id)
+        return session.toggle_visibility() if session else False
 
     def close_session(self, job_id: str) -> None:
-        session = self._sessions.pop(job_id, None)
+        with self._lock:
+            session = self._sessions.pop(job_id, None)
         if session:
             session.close()
 
+    def detach_all(self) -> None:
+        """Disconnect from every session but leave the Chrome windows open."""
+        with self._lock:
+            sessions = list(self._sessions.values())
+            self._sessions.clear()
+        for session in sessions:
+            session.detach()
+
     def close_all(self) -> None:
-        for jid in list(self._sessions.keys()):
+        with self._lock:
+            job_ids = list(self._sessions.keys())
+        for jid in job_ids:
             self.close_session(jid)
 
     def open_manual_profile(self, account_id: str, proxy_url: str | None = None) -> subprocess.Popen:
-        """Launch Chrome directly for the user to manually log in, inspect, or manage cookies."""
-        clean_id = account_id.replace(":", "_").replace("/", "_")
-        profile_dir = self._profiles_base / clean_id
+        """Launch Chrome without automation so the user can use the profile by hand."""
+        profile_dir = self.profile_dir(account_id)
         profile_dir.mkdir(parents=True, exist_ok=True)
-        exe = find_browser_executable()
+        self._release_profile(profile_dir)
         args = [
-            exe,
-            f"--user-data-dir={str(profile_dir)}",
+            find_browser_executable(),
+            f"--user-data-dir={profile_dir}",
             "--window-size=1000,800",
             "--test-type",
             "--no-first-run",
@@ -891,5 +581,8 @@ class BrowserManager:
             "https://www.tiktok.com/login",
         ]
         if proxy_url:
-            args.append(f"--proxy-server={proxy_url}")
-        return subprocess.Popen(args)
+            args.append(f"--proxy-server={ProxySettings.from_url(proxy_url).server_arg}")
+        proc = subprocess.Popen(args)
+        with self._lock:
+            self._manual_processes[_profile_key(profile_dir)] = proc
+        return proc

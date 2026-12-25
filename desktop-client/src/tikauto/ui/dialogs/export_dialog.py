@@ -18,6 +18,8 @@ from PyQt6.QtWidgets import (
 )
 
 from tikauto.core.accounts.exporter import export_csv, export_encrypted
+from tikauto.ui.icons import icon
+from tikauto.ui.theme import COLORS
 
 
 class _ExportWorker(QThread):
@@ -66,27 +68,12 @@ class ExportDialog(QDialog):
         self._build_ui()
 
     def _build_ui(self) -> None:
-        self.setStyleSheet("""
-            QDialog { background: #f3f5fb; }
-            QLabel { color: #1d2640; font-size: 13px; }
-            QLabel#title { font-size: 17px; font-weight: 700; }
-            QCheckBox { spacing: 8px; color: #1d2640; font-size: 13px; }
-            QLineEdit { min-height: 36px; padding: 0 10px; border: 1px solid #d8deea;
-                        border-radius: 6px; background-color: #ffffff; color: #1d2640; font-size: 13px; }
-            QLineEdit:focus { border-color: #6555df; }
-            QPushButton { min-height: 34px; padding: 0 14px; border-radius: 6px;
-                          border: 1px solid #d8deea; background: white; color: #33405a; }
-            QPushButton:hover { background: #f2f0ff; }
-            QPushButton#primary { background: #5145ce; color: white; border: none; font-weight: 700; }
-            QPushButton#primary:hover { background: #4034b3; }
-            QPushButton#primary:disabled { background: #aaa5dc; }
-        """)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 16)
         layout.setSpacing(12)
 
         title = QLabel("Xuất dữ liệu tài khoản")
-        title.setObjectName("title")
+        title.setObjectName("page-title")
         layout.addWidget(title)
 
         count_text = (
@@ -94,7 +81,9 @@ class ExportDialog(QDialog):
             if self._account_ids
             else "Xuất tất cả tài khoản"
         )
-        layout.addWidget(QLabel(count_text))
+        cnt_lbl = QLabel(count_text)
+        cnt_lbl.setObjectName("muted")
+        layout.addWidget(cnt_lbl)
 
         self._secrets_check = QCheckBox("Xuất kèm bí mật (mật khẩu, 2FA, cookie…)")
         self._secrets_check.toggled.connect(self._toggle_password)
@@ -122,6 +111,7 @@ class ExportDialog(QDialog):
         cancel_btn.clicked.connect(self.reject)
         self._export_button = QPushButton("Xuất file")
         self._export_button.setObjectName("primary")
+        self._export_button.setIcon(icon("download", "#FFFFFF", 13))
         self._export_button.clicked.connect(self._do_export)
         actions.addWidget(cancel_btn)
         actions.addWidget(self._export_button)

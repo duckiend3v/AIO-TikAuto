@@ -561,19 +561,7 @@ class CampaignSenderAdapter(BaseIntegrationAdapter):
     @staticmethod
     def _press_enter(session: BrowserSession) -> None:
         """Dispatch an Enter key press via CDP when no explicit send button is clicked."""
-        session._send_page_cmd("Input.dispatchKeyEvent", {
-            "type": "rawKeyDown",
-            "windowsVirtualKeyCode": 13,
-            "code": "Enter",
-            "key": "Enter",
-        })
-        time.sleep(0.05)
-        session._send_page_cmd("Input.dispatchKeyEvent", {
-            "type": "keyUp",
-            "windowsVirtualKeyCode": 13,
-            "code": "Enter",
-            "key": "Enter",
-        })
+        session.press_enter()
 
     # ------------------------------------------------------------------
     # SQLite Metadata Persistence & Helpers

@@ -97,8 +97,13 @@ class AccountWarmingAdapter(BaseIntegrationAdapter):
             )
             logger.info("Browser session initialized for job %s (running hidden)", context.job_id)
         except Exception as e:
-            logger.warning("Could not start Chrome browser, falling back to HTTP simulation: %s", e)
-            session = None
+            context.emit_event(
+                LogLevel.ERROR,
+                "BROWSER_START_FAILED",
+                f"Không thể khởi chạy trình duyệt Chrome để nuôi tài khoản: {e}",
+                progress=5.0,
+            )
+            raise
 
         client = self.create_http_client(context)
 
@@ -154,12 +159,13 @@ class AccountWarmingAdapter(BaseIntegrationAdapter):
                     metadata={"video_index": video_index, "watch_seconds": round(watch_time, 1)},
                 )
 
-                # Browser scrolls to next video or HTTP probe keepalive
+                # Browser scrolls to next video (keep video #1 on screen first) or HTTP probe keepalive
                 if session:
-                    try:
-                        session.scroll_next_video()
-                    except Exception:
-                        pass
+                    if video_index > 1:
+                        try:
+                            session.scroll_next_video()
+                        except Exception:
+                            pass
                 else:
                     self._probe_feed_activity(client, context)
 
@@ -187,10 +193,13 @@ class AccountWarmingAdapter(BaseIntegrationAdapter):
                                 metadata={"video_index": video_index, "total_likes": likes_count},
                             )
                         else:
-                            reason = (
-                                like_error
-                                or "Không tìm thấy nút tim hoặc tài khoản chưa đăng nhập TikTok"
-                            )
+                            if session.has_captcha():
+                                reason = "TikTok yêu cầu giải CAPTCHA — hãy bấm nút 'Xem' để xác minh thủ công"
+                            else:
+                                reason = (
+                                    like_error
+                                    or "Không tìm thấy nút tim hoặc tài khoản chưa đăng nhập TikTok"
+                                )
                             context.emit_event(
                                 LogLevel.WARNING,
                                 "LIKE_VIDEO_FAILED",
@@ -234,10 +243,13 @@ class AccountWarmingAdapter(BaseIntegrationAdapter):
                                 },
                             )
                         else:
-                            reason = (
-                                comment_error
-                                or "Không mở được khung bình luận hoặc tài khoản chưa đăng nhập TikTok"
-                            )
+                            if session.has_captcha():
+                                reason = "TikTok yêu cầu giải CAPTCHA — hãy bấm nút 'Xem' để xác minh thủ công"
+                            else:
+                                reason = (
+                                    comment_error
+                                    or "Không mở được khung bình luận hoặc tài khoản chưa đăng nhập TikTok"
+                                )
                             context.emit_event(
                                 LogLevel.WARNING,
                                 "POST_COMMENT_FAILED",

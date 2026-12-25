@@ -15,6 +15,8 @@ from PyQt6.QtWidgets import (
 )
 
 from tikauto.infrastructure.database import LocalDatabase, get_database
+from tikauto.ui.icons import icon
+from tikauto.ui.theme import COLORS
 
 
 class QuotaEnforcementDialog(QDialog):
@@ -44,25 +46,21 @@ class QuotaEnforcementDialog(QDialog):
         self._build_ui()
 
     def _build_ui(self) -> None:
-        self.setStyleSheet("""
-            QDialog { background: #f3f5fb; }
-            QLabel { color: #1d2640; font-size: 13px; }
-            QLabel#title { font-size: 17px; font-weight: 700; color: #a52a43; }
-            QLabel#info { color: #3d4a63; }
-            QCheckBox { spacing: 8px; color: #1d2640; font-size: 13px; padding: 4px 0; }
-            QPushButton { min-height: 34px; padding: 0 14px; border-radius: 6px;
-                          border: 1px solid #d8deea; background: white; color: #33405a; }
-            QPushButton#primary { background: #5145ce; color: white; border: none; font-weight: 700; }
-            QPushButton#primary:hover { background: #4034b3; }
-            QPushButton#primary:disabled { background: #aaa5dc; }
-        """)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 16)
         layout.setSpacing(12)
 
-        title = QLabel("⚠ Vượt giới hạn tài khoản")
-        title.setObjectName("title")
-        layout.addWidget(title)
+        hdr = QHBoxLayout()
+        hdr.setSpacing(8)
+        alert_ico = QLabel()
+        alert_ico.setPixmap(icon("alert", COLORS["danger"], 18).pixmap(18, 18))
+        alert_ico.setFixedSize(18, 18)
+        title = QLabel("Vượt giới hạn tài khoản")
+        title.setStyleSheet(f"font-size: 17px; font-weight: 600; color: {COLORS['danger']};")
+        hdr.addWidget(alert_ico)
+        hdr.addWidget(title)
+        hdr.addStretch()
+        layout.addLayout(hdr)
 
         # Load accounts
         conn = self._db.connect()
@@ -82,18 +80,17 @@ class QuotaEnforcementDialog(QDialog):
             f"nhưng bạn đang có {total} tài khoản.\n"
             f"Hãy chọn đúng {self._max} tài khoản để giữ kích hoạt."
         )
-        info.setObjectName("info")
+        info.setObjectName("muted")
         info.setWordWrap(True)
         layout.addWidget(info)
 
         self._count_label = QLabel(f"Đã chọn: 0 / {self._max}")
-        self._count_label.setStyleSheet("font-weight: 600;")
+        self._count_label.setObjectName("section-title")
         layout.addWidget(self._count_label)
 
         # Scrollable checkbox list
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setStyleSheet("QScrollArea { border: 1px solid #d8deea; border-radius: 6px; background: white; }")
         container = QWidget()
         checkbox_layout = QVBoxLayout(container)
         checkbox_layout.setContentsMargins(12, 10, 12, 10)

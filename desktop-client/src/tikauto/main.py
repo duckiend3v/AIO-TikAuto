@@ -13,6 +13,7 @@ from tikauto.infrastructure.config import DesktopSettings
 from tikauto.infrastructure.secret_store import get_account_identity, get_last_owner, get_tokens
 from tikauto.ui.login_window import LoginWindow
 from tikauto.ui.main_window import MainWindow
+from tikauto.ui.theme import apply_app_theme
 
 _STARTUP_ERRORS = {
     "ACCOUNT_LOCKED": "Tài khoản đã bị khóa từ xa.",
@@ -142,24 +143,7 @@ class DesktopApplication(QObject):
 
 def main() -> int:
     application = QApplication(sys.argv)
-    application.setStyle("Fusion")
-
-    # Enforce clean light palette across Windows Dark/Light modes
-    from PyQt6.QtGui import QColor, QPalette
-    palette = QPalette()
-    palette.setColor(QPalette.ColorRole.Window, QColor("#f3f5fb"))
-    palette.setColor(QPalette.ColorRole.WindowText, QColor("#1d2640"))
-    palette.setColor(QPalette.ColorRole.Base, QColor("#ffffff"))
-    palette.setColor(QPalette.ColorRole.AlternateBase, QColor("#f8fafc"))
-    palette.setColor(QPalette.ColorRole.ToolTipBase, QColor("#ffffff"))
-    palette.setColor(QPalette.ColorRole.ToolTipText, QColor("#1d2640"))
-    palette.setColor(QPalette.ColorRole.Text, QColor("#1d2640"))
-    palette.setColor(QPalette.ColorRole.Button, QColor("#ffffff"))
-    palette.setColor(QPalette.ColorRole.ButtonText, QColor("#1d2640"))
-    palette.setColor(QPalette.ColorRole.BrightText, QColor("#ffffff"))
-    palette.setColor(QPalette.ColorRole.Highlight, QColor("#5145ce"))
-    palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
-    application.setPalette(palette)
+    apply_app_theme(application)
 
     controller = DesktopApplication(application)
     if not controller.acquire_single_instance():

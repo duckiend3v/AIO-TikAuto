@@ -2,32 +2,30 @@ Hợp đồng API v1 cho AIO-TikAuto
 Dùng một hợp đồng OpenAPI chung cho FastAPI, Web Admin và Desktop App. Các đường dẫn, kiểu dữ liệu và ví dụ dưới đây là bản để duyệt trước khi code giao diện. Khi triển khai Backend, lưu hợp đồng đã duyệt tại backend/openapi/v1.yaml, rồi dùng nó để tạo kiểu dữ liệu TypeScript, tạo hoặc kiểm tra model Python và kiểm thử phản hồi thực tế của FastAPI.
 
 Bản v1 giữ các mặc định đã đề xuất: quota theo từng máy, từ chối thiết bị mới khi hết slot, heartbeat mỗi 300 giây và quyền chạy tối đa 360 giây kể từ lần xác nhận gần nhất.
+
 1. Quy ước dùng chung
-Thành phần	Quy ước v1
-Base URL	/api/v1. Các đường dẫn bên dưới tính từ prefix này.
-Kiểu dữ liệu	ID là chuỗi UUID. Thời điểm là chuỗi RFC 3339 theo UTC, ví dụ 2026-12-21T09:00:00Z. Quota là số nguyên. Cờ tính năng là boolean.
-Response thành công	Trả object trực tiếp. Danh sách trả { "items": [], "next_cursor": null }. Nếu còn trang sau, next_cursor là chuỗi opaque. 204 có body rỗng.
-Response lỗi	Mọi lỗi API dùng { "error": { "code", "message", "details" } }. Client xử lý theo code. message dùng để hiển thị.
-Desktop	Gửi Authorization: Bearer <access_token> ở heartbeat và logout. Login và refresh nhận thông tin xác thực trong JSON body.
-Web Admin	Gửi Authorization: Bearer <access_token> với JWT có scope admin.
-Trường tùy chọn	Trong PATCH, trường bị bỏ qua giữ giá trị hiện tại. OpenAPI khai báo rõ trường nào nhận null.
-
-
+   Thành phần	Quy ước v1
+   Base URL	/api/v1. Các đường dẫn bên dưới tính từ prefix này.
+   Kiểu dữ liệu	ID là chuỗi UUID. Thời điểm là chuỗi RFC 3339 theo UTC, ví dụ 2026-12-21T09:00:00Z. Quota là số nguyên. Cờ tính năng là boolean.
+   Response thành công	Trả object trực tiếp. Danh sách trả { "items": [], "next_cursor": null }. Nếu còn trang sau, next_cursor là chuỗi opaque. 204 có body rỗng.
+   Response lỗi	Mọi lỗi API dùng { "error": { "code", "message", "details" } }. Client xử lý theo code. message dùng để hiển thị.
+   Desktop	Gửi Authorization: Bearer <access_token> ở heartbeat và logout. Login và refresh nhận thông tin xác thực trong JSON body.
+   Web Admin	Gửi Authorization: Bearer <access_token> với JWT có scope admin.
+   Trường tùy chọn	Trong PATCH, trường bị bỏ qua giữ giá trị hiện tại. OpenAPI khai báo rõ trường nào nhận null.
 2. API cho Desktop App
-Method	Endpoint	Thành công	Mục đích
-POST	/desktop/auth/login	200	Xác thực, đăng ký hoặc nhận diện thiết bị, cấp phiên và quyền chạy
-POST	/desktop/auth/refresh	200	Kiểm tra phiên và xoay cặp token
-POST	/desktop/heartbeat	200	Kiểm tra quyền hiện tại, cập nhật online và gia hạn quyền chạy
-POST	/desktop/auth/logout	204	Thu hồi phiên hiện tại
-
+   Method	Endpoint	Thành công	Mục đích
+   POST	/desktop/auth/login	200	Xác thực, đăng ký hoặc nhận diện thiết bị, cấp phiên và quyền chạy
+   POST	/desktop/auth/refresh	200	Kiểm tra phiên và xoay cặp token
+   POST	/desktop/heartbeat	200	Kiểm tra quyền hiện tại, cập nhật online và gia hạn quyền chạy
+   POST	/desktop/auth/logout	204	Thu hồi phiên hiện tại
 
 Đăng nhập
 Request
 {
   "identifier": "khach@example.com",
-  "password": "<password>",
+  "password": "<password></password>",
   "device": {
-    "hwid": "<hardware-id>",
+    "hwid": "<hardware-id></hardware>",
     "label": "DESKTOP-KIEN"
   },
   "app_version": "1.0.0"
@@ -41,8 +39,8 @@ Response 200
   },
   "device_id": "a6eb5d56-94b5-4f15-8dd6-771f43fc877f",
   "tokens": {
-    "access_token": "<jwt>",
-    "refresh_token": "<opaque-token>",
+    "access_token": "<jwt></jwt>",
+    "refresh_token": "<opaque-token></opaque>",
     "token_type": "Bearer",
     "expires_in": 900
   },
@@ -88,13 +86,13 @@ Desktop áp dụng quota ngay khi nhận phản hồi. Backend đặt lease_expi
 Refresh
 Request
 {
-  "refresh_token": "<current-opaque-token>"
+  "refresh_token": "<current-opaque-token></current>"
 }
 Response 200
 {
   "tokens": {
-    "access_token": "<new-jwt>",
-    "refresh_token": "<new-opaque-token>",
+    "access_token": "<new-jwt></new>",
+    "refresh_token": "<new-opaque-token></new>",
     "token_type": "Bearer",
     "expires_in": 900
   }
@@ -110,7 +108,6 @@ HTTP	error.code	Hành vi Desktop
 429	RATE_LIMITED	Thử lại theo Retry-After nếu còn trong thời hạn quyền chạy.
 503	SERVICE_UNAVAILABLE	Thử lại trong thời hạn quyền chạy. Lỗi mạng được xử lý theo cùng quy tắc.
 
-
 Ví dụ 409
 {
   "error": {
@@ -122,25 +119,26 @@ Ví dụ 409
     }
   }
 }
+
 ## 3. API cho Web Admin
 
 Bước 2.1 dùng JWT Bearer với `scope="admin"`. Sau đăng nhập, gửi `Authorization: Bearer <access_token>` đến các endpoint quản trị. Khi token hết hạn, đăng nhập lại. JWT Desktop và JWT Admin chỉ dùng được trong phạm vi tương ứng.
 
 Các đường dẫn dưới đây dùng prefix chung `/api/v1`.
 
-| Method | Endpoint | Thành công | Request → Response |
-|---|---|---:|---|
-| POST | `/admin/auth/login` | 200 | `AdminLoginRequest` → `AdminLoginResponse` |
-| GET | `/admin/customers` | 200 | `q`, `status`, `online`, `cursor`, `limit` → trang `CustomerResponse` |
-| POST | `/admin/customers` | 201 | `CustomerCreate` → `CustomerResponse` |
-| PATCH | `/admin/customers/{id}` | 200 | `CustomerPatch` → `CustomerResponse` |
-| POST | `/admin/customers/{id}/subscriptions` | 200 | `SubscriptionRequest` → `SubscriptionResponse` |
-| GET | `/admin/plans` | 200 | `cursor`, `limit` → trang `PlanResponse` |
-| POST | `/admin/plans` | 201 | `PlanCreate` → `PlanResponse` |
-| PATCH | `/admin/plans/{id}` | 200 | `PlanPatch` → `PlanResponse` |
-| GET | `/admin/devices` | 200 | `user_id`, `status`, `cursor`, `limit` → trang `DeviceResponse` |
-| POST | `/admin/devices/{id}/reset` | 200 | `ResetDeviceRequest` tùy chọn → `ResetDeviceResponse` |
-| GET | `/admin/activity-logs` | 200 | `subject_user_id`, `event_type`, `cursor`, `limit` → trang `ActivityResponse` |
+| Method | Endpoint                                | Thành công | Request → Response                                                                      |
+| ------ | --------------------------------------- | -----------: | ---------------------------------------------------------------------------------------- |
+| POST   | `/admin/auth/login`                   |          200 | `AdminLoginRequest` → `AdminLoginResponse`                                          |
+| GET    | `/admin/customers`                    |          200 | `q`, `status`, `online`, `cursor`, `limit` → trang `CustomerResponse`       |
+| POST   | `/admin/customers`                    |          201 | `CustomerCreate` → `CustomerResponse`                                               |
+| PATCH  | `/admin/customers/{id}`               |          200 | `CustomerPatch` → `CustomerResponse`                                                |
+| POST   | `/admin/customers/{id}/subscriptions` |          200 | `SubscriptionRequest` → `SubscriptionResponse`                                      |
+| GET    | `/admin/plans`                        |          200 | `cursor`, `limit` → trang `PlanResponse`                                          |
+| POST   | `/admin/plans`                        |          201 | `PlanCreate` → `PlanResponse`                                                       |
+| PATCH  | `/admin/plans/{id}`                   |          200 | `PlanPatch` → `PlanResponse`                                                        |
+| GET    | `/admin/devices`                      |          200 | `user_id`, `status`, `cursor`, `limit` → trang `DeviceResponse`               |
+| POST   | `/admin/devices/{id}/reset`           |          200 | `ResetDeviceRequest` tùy chọn → `ResetDeviceResponse`                             |
+| GET    | `/admin/activity-logs`                |          200 | `subject_user_id`, `event_type`, `cursor`, `limit` → trang `ActivityResponse` |
 
 Danh sách trả `{"items": [], "next_cursor": null}`. `limit` từ 1 đến 100, mặc định 50. Khi có trang tiếp theo, lấy nguyên giá trị chuỗi `next_cursor` gửi vào `cursor` và giữ nguyên bộ lọc. Danh sách sắp xếp theo thời điểm tạo mới nhất trước. Với PATCH, bỏ qua trường muốn giữ nguyên.
 
@@ -318,16 +316,16 @@ PATCH nhận các trường của request POST, ví dụ `{"max_devices": 1}`, v
 
 Lỗi dùng envelope `{"error": {"code": "...", "message": "...", "details": {}}}`. Client xử lý theo `code`.
 
-| HTTP | Mã |
-|---|---|
-| 401 | `INVALID_CREDENTIALS`, `ADMIN_TOKEN_INVALID`, `ACCESS_TOKEN_EXPIRED` |
-| 403 | `ACCOUNT_LOCKED`, `ADMIN_REQUIRED` |
-| 404 | `CUSTOMER_NOT_FOUND`, `PLAN_NOT_FOUND`, `DEVICE_NOT_FOUND` |
-| 409 | `CUSTOMER_ALREADY_EXISTS`, `PLAN_ALREADY_EXISTS`, `PLAN_INACTIVE` |
-| 422 | `INVALID_EXPIRY`, `INVALID_CURSOR`, `VALIDATION_ERROR` |
-
+| HTTP | Mã                                                                        |
+| ---- | -------------------------------------------------------------------------- |
+| 401  | `INVALID_CREDENTIALS`, `ADMIN_TOKEN_INVALID`, `ACCESS_TOKEN_EXPIRED` |
+| 403  | `ACCOUNT_LOCKED`, `ADMIN_REQUIRED`                                     |
+| 404  | `CUSTOMER_NOT_FOUND`, `PLAN_NOT_FOUND`, `DEVICE_NOT_FOUND`           |
+| 409  | `CUSTOMER_ALREADY_EXISTS`, `PLAN_ALREADY_EXISTS`, `PLAN_INACTIVE`    |
+| 422  | `INVALID_EXPIRY`, `INVALID_CURSOR`, `VALIDATION_ERROR`               |
 
 4. Điều kiện để bắt đầu code giao diện
+
 - FastAPI dùng chung các schema Entitlements, Subscription, Customer và ApiError ở mọi endpoint liên quan. Lỗi xác thực và lỗi validation mặc định của FastAPI cũng được chuyển về ApiError.
 - CI so sánh OpenAPI do FastAPI xuất với bản đã duyệt. Đổi tên trường, đổi kiểu, đổi trạng thái HTTP hoặc thêm trường bắt buộc phải được phát hiện trước khi merge.
 - Kiểm thử hợp đồng chạy qua API thật cho các luồng có tác động trực tiếp đến cả hai client: login → heartbeat, khóa hoặc đổi mật khẩu → dừng worker, reset thiết bị → đăng nhập máy mới, và đổi gói → nhận quota mới qua heartbeat.

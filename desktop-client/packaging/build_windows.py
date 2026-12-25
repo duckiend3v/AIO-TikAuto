@@ -69,7 +69,10 @@ HIDDEN_IMPORTS: list[str] = [
     "tikauto.config",
     "tikauto.infrastructure.config",
     "tikauto.core.licensing.manager",
+    "tikauto.core.browser.cdp",
+    "tikauto.core.browser.feed_actions",
     "tikauto.core.browser.manager",
+    "tikauto.core.browser.tiktok_login",
     "tikauto.core.workers.engine",
     "tikauto.core.workers.context",
     "tikauto.core.workers.dummy_adapter",
@@ -82,6 +85,12 @@ HIDDEN_IMPORTS: list[str] = [
     "tikauto.integrations.account_warming",
     "tikauto.integrations.data_crawler",
     "tikauto.integrations.campaign_sender",
+    "tikauto.ui.theme",
+    "tikauto.ui.icons",
+    "tikauto.ui.widgets",
+    "tikauto.ui.widgets.metric_tile",
+    "tikauto.ui.widgets.command_palette",
+    "tikauto.ui.widgets.toast",
 ]
 
 COLLECT_DATA_PACKAGES: list[str] = [
@@ -94,6 +103,7 @@ COLLECT_SUBMODULE_PACKAGES: list[str] = [
     "websockets",
     "tikauto.core",
     "tikauto.integrations",
+    "tikauto.ui",
 ]
 
 REQUIRED_RUNTIME_PACKAGES: tuple[str, ...] = (

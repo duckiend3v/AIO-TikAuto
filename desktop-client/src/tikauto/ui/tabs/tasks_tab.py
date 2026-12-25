@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from PyQt6.QtCore import QObject, Qt, pyqtSignal, pyqtSlot
+from PyQt6.QtCore import QObject, QSize, Qt, pyqtSignal, pyqtSlot
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QCheckBox,
@@ -12,7 +12,6 @@ from PyQt6.QtWidgets import (
     QDialog,
     QDoubleSpinBox,
     QFormLayout,
-    QFrame,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
@@ -41,15 +40,17 @@ from tikauto.integrations.campaign_sender import (
     parse_manual_targets,
 )
 from tikauto.integrations.registry import get_available_adapters
+from tikauto.ui.icons import icon, status_dot_icon
+from tikauto.ui.theme import COLORS, mono_font
 
 _STATUS_COLORS: dict[JobStatus, tuple[str, str]] = {
-    JobStatus.QUEUED: ("#6c757d", "#e9ecef"),       # Xám
-    JobStatus.RUNNING: ("#0d6efd", "#cfe2ff"),      # Xanh dương
-    JobStatus.PAUSED: ("#fd7e14", "#ffe5d0"),       # Cam
-    JobStatus.COMPLETED: ("#198754", "#d1e7dd"),    # Xanh lá
-    JobStatus.STOPPED: ("#dc3545", "#f8d7da"),      # Đỏ nhạt
-    JobStatus.FAILED: ("#842029", "#f5c2c7"),       # Đỏ đậm
-    JobStatus.INTERRUPTED: ("#664d03", "#fff3cd"),  # Vàng đất
+    JobStatus.QUEUED: (COLORS["text_secondary"], COLORS["text_muted"]),
+    JobStatus.RUNNING: (COLORS["info"], COLORS["info"]),
+    JobStatus.PAUSED: (COLORS["warning"], COLORS["warning"]),
+    JobStatus.COMPLETED: (COLORS["success"], COLORS["success"]),
+    JobStatus.STOPPED: (COLORS["danger"], COLORS["danger"]),
+    JobStatus.FAILED: (COLORS["danger"], COLORS["danger"]),
+    JobStatus.INTERRUPTED: (COLORS["warning"], COLORS["warning"]),
 }
 
 _STATUS_VN: dict[JobStatus, str] = {
@@ -63,10 +64,10 @@ _STATUS_VN: dict[JobStatus, str] = {
 }
 
 _LEVEL_COLORS: dict[LogLevel, str] = {
-    LogLevel.DEBUG: "#6c757d",
-    LogLevel.INFO: "#0d6efd",
-    LogLevel.WARNING: "#d97706",
-    LogLevel.ERROR: "#dc3545",
+    LogLevel.DEBUG: COLORS["text_muted"],
+    LogLevel.INFO: COLORS["info"],
+    LogLevel.WARNING: COLORS["warning"],
+    LogLevel.ERROR: COLORS["danger"],
 }
 
 
@@ -90,8 +91,8 @@ class _SelectAccountsDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Khởi tạo chiến dịch tác vụ")
-        self.setMinimumSize(600, 660)
-        self.resize(660, 810)
+        self.setMinimumSize(620, 640)
+        self.resize(680, 790)
         self._owner = owner_user_id
         self._db = db
         self._available_tasks = available_tasks
@@ -105,97 +106,24 @@ class _SelectAccountsDialog(QDialog):
         self._build_ui()
 
     def _build_ui(self) -> None:
-        self.setStyleSheet("""
-            QDialog { background: #f3f5fb; }
-            QLabel { color: #1d2640; font-size: 13px; }
-            QLabel#title { font-size: 16px; font-weight: 700; color: #1d2640; }
-            QLabel#muted { color: #66718a; font-size: 12px; }
-            QScrollArea { border: 1px solid #d8deea; border-radius: 6px; background: white; }
-            QComboBox {
-                min-height: 34px;
-                padding: 0 10px;
-                border: 1px solid #d8deea;
-                border-radius: 6px;
-                background-color: #ffffff;
-                color: #1d2640;
-                font-size: 13px;
-                font-weight: 600;
-            }
-            QComboBox QAbstractItemView {
-                background-color: #ffffff;
-                color: #1d2640;
-                border: 1px solid #d8deea;
-                selection-background-color: #ede9fe;
-                selection-color: #3b28cc;
-            }
-            QGroupBox {
-                font-weight: 700;
-                color: #1d2640;
-                border: 1px solid #d8deea;
-                border-radius: 8px;
-                margin-top: 10px;
-                padding-top: 14px;
-                background-color: #ffffff;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 10px;
-                padding: 0 6px;
-                color: #5145ce;
-                font-size: 13px;
-                font-weight: 700;
-            }
-            QSpinBox, QDoubleSpinBox {
-                min-height: 30px;
-                padding: 0 6px;
-                border: 1px solid #d8deea;
-                border-radius: 5px;
-                background-color: #ffffff;
-                color: #1d2640;
-                font-size: 13px;
-                font-weight: 600;
-            }
-            QLineEdit {
-                min-height: 32px;
-                padding: 0 10px;
-                border: 1px solid #d8deea;
-                border-radius: 6px;
-                background-color: #ffffff;
-                color: #1d2640;
-                font-size: 13px;
-            }
-            QLineEdit:focus { border-color: #5145ce; }
-            QCheckBox { color: #1d2640; font-size: 13px; spacing: 6px; }
-            QTextEdit {
-                border: 1px solid #d8deea;
-                border-radius: 6px;
-                background-color: #ffffff;
-                color: #1d2640;
-                font-size: 12px;
-                padding: 6px;
-            }
-            QPushButton { min-height: 32px; padding: 0 12px; border-radius: 6px;
-                          border: 1px solid #d8deea; background: white; color: #33405a; }
-            QPushButton:hover { background: #f2f0ff; }
-            QPushButton#primary { background: #5145ce; color: white; border: none; font-weight: 700; }
-            QPushButton#primary:hover { background: #4034b3; }
-        """)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(12)
 
         title = QLabel("Cấu hình & Khởi chạy chiến dịch")
-        title.setObjectName("title")
+        title.setObjectName("page-title")
         layout.addWidget(title)
 
         # Task Selection
         task_box = QVBoxLayout()
         task_box.setSpacing(4)
-        task_box.addWidget(QLabel("Loại tác vụ thực thi:"))
+        kind_lbl = QLabel("LOẠI TÁC VỤ THỰC THI")
+        kind_lbl.setObjectName("field-label")
+        task_box.addWidget(kind_lbl)
+
         self._task_combo = QComboBox()
         for kind, name, desc in self._available_tasks:
             self._task_combo.addItem(f"{name} [{kind}]", kind)
-        # Select initial if exists
         idx = self._task_combo.findData(self._initial_kind)
         if idx >= 0:
             self._task_combo.setCurrentIndex(idx)
@@ -209,21 +137,19 @@ class _SelectAccountsDialog(QDialog):
         layout.addLayout(task_box)
 
         # -------------------------------------------------------------------
-        # Scenario Configuration Box (Specifically for account_warming)
+        # Scenario Configuration Box (account_warming)
         # -------------------------------------------------------------------
-        self._warming_box = QGroupBox("⚙ Cấu hình kịch bản Nuôi nick & Tương tác")
+        self._warming_box = QGroupBox("Cấu hình kịch bản Nuôi nick & Tương tác")
         w_layout = QFormLayout(self._warming_box)
         w_layout.setContentsMargins(12, 14, 12, 12)
         w_layout.setSpacing(10)
 
-        # 1. Duration
         self._duration_spin = QSpinBox()
         self._duration_spin.setRange(1, 360)
         self._duration_spin.setValue(5)
         self._duration_spin.setSuffix(" phút")
         w_layout.addRow("Thời lượng chạy:", self._duration_spin)
 
-        # 2. Probability Row (Like & Comment)
         prob_row = QHBoxLayout()
         self._like_spin = QSpinBox()
         self._like_spin.setRange(0, 100)
@@ -231,7 +157,7 @@ class _SelectAccountsDialog(QDialog):
         self._like_spin.setSuffix(" %")
         prob_row.addWidget(QLabel("Thả tim:"))
         prob_row.addWidget(self._like_spin)
-        prob_row.addSpacing(15)
+        prob_row.addSpacing(14)
 
         self._comment_spin = QSpinBox()
         self._comment_spin.setRange(0, 100)
@@ -242,7 +168,6 @@ class _SelectAccountsDialog(QDialog):
         prob_row.addStretch()
         w_layout.addRow("Xác suất tương tác:", prob_row)
 
-        # 3. Delay Range
         delay_row = QHBoxLayout()
         self._min_delay_spin = QSpinBox()
         self._min_delay_spin.setRange(1, 120)
@@ -261,23 +186,23 @@ class _SelectAccountsDialog(QDialog):
         delay_row.addStretch()
         w_layout.addRow("Khoảng nghỉ xem video:", delay_row)
 
-        # 4. Comments Pool with Spin Text
         self._comments_text = QTextEdit()
-        self._comments_text.setPlaceholderText("Nhập nội dung bình luận (hỗ trợ Spin Text {A|B}, mỗi dòng 1 mẫu)...")
+        self._comments_text.setPlaceholderText(
+            "Nhập nội dung bình luận (hỗ trợ Spin Text {A|B}, mỗi dòng 1 mẫu)…"
+        )
         self._comments_text.setPlainText(
             "{Video hay quá|Tuyệt vời|Quá đỉnh|Hay thật sự} {ạ|bạn ơi|shop ơi|nè} {❤️|👍|🔥}\n"
             "{Nội dung rất ý nghĩa|Rất hữu ích|Học hỏi được nhiều} {cảm ơn bạn|chúc bạn ngày mới tốt lành}!\n"
             "{Thả tim cho bạn|Ủng hộ kênh nhé|Theo dõi nhau nhé} {bạn ơi|ạ}!"
         )
-        self._comments_text.setFixedHeight(80)
+        self._comments_text.setFixedHeight(78)
         w_layout.addRow("Bình luận mẫu (Spin Text):", self._comments_text)
-
         layout.addWidget(self._warming_box)
 
         # -------------------------------------------------------------------
-        # Crawler Configuration Box (Specifically for data_crawler)
+        # Crawler Configuration Box (data_crawler)
         # -------------------------------------------------------------------
-        self._crawler_box = QGroupBox("🕸 Cấu hình kịch bản Thu thập dữ liệu (Crawl)")
+        self._crawler_box = QGroupBox("Cấu hình kịch bản Thu thập dữ liệu (Crawl)")
         c_layout = QFormLayout(self._crawler_box)
         c_layout.setContentsMargins(12, 14, 12, 12)
         c_layout.setSpacing(10)
@@ -300,7 +225,7 @@ class _SelectAccountsDialog(QDialog):
         self._crawl_max_spin.setSuffix(" mục tiêu")
         limits_row.addWidget(QLabel("Tối đa:"))
         limits_row.addWidget(self._crawl_max_spin)
-        limits_row.addSpacing(15)
+        limits_row.addSpacing(14)
 
         self._crawl_delay_spin = QDoubleSpinBox()
         self._crawl_delay_spin.setRange(0.5, 60.0)
@@ -329,10 +254,11 @@ class _SelectAccountsDialog(QDialog):
         layout.addWidget(self._crawler_box)
 
         # -------------------------------------------------------------------
-        # Campaign Sender Configuration Box (Specifically for campaign_sender)
+        # Campaign Sender Configuration Box (campaign_sender)
         # -------------------------------------------------------------------
-        self._campaign_box = QGroupBox("📣 Cấu hình Chiến dịch Tin nhắn / Bình luận")
+        self._campaign_box = QGroupBox("Cấu hình Chiến dịch Tin nhắn / Bình luận")
         m_layout = QFormLayout(self._campaign_box)
+        self._campaign_form = m_layout
         m_layout.setContentsMargins(12, 14, 12, 12)
         m_layout.setSpacing(10)
 
@@ -366,10 +292,11 @@ class _SelectAccountsDialog(QDialog):
         mp_layout = QVBoxLayout(self._camp_manual_panel)
         mp_layout.setContentsMargins(0, 0, 0, 0)
         self._camp_manual_text = QTextEdit()
+        self._camp_manual_text.setFont(mono_font(9))
         self._camp_manual_text.setPlaceholderText(
             "Mỗi dòng một @username, username hoặc link hồ sơ TikTok…"
         )
-        self._camp_manual_text.setFixedHeight(68)
+        self._camp_manual_text.setFixedHeight(66)
         self._camp_manual_text.textChanged.connect(self._refresh_campaign_targets_preview)
         mp_layout.addWidget(self._camp_manual_text)
         m_layout.addRow("Danh sách mục tiêu:", self._camp_manual_panel)
@@ -420,8 +347,11 @@ class _SelectAccountsDialog(QDialog):
 
         # Accounts Selection Header
         acct_hdr = QHBoxLayout()
-        acct_hdr.addWidget(QLabel("Tích chọn các tài khoản tham gia:"))
+        acct_lbl = QLabel("Tích chọn các tài khoản tham gia:")
+        acct_lbl.setObjectName("section-title")
+        acct_hdr.addWidget(acct_lbl)
         acct_hdr.addStretch()
+
         select_all_btn = QPushButton("Chọn tất cả")
         select_all_btn.clicked.connect(self._select_all)
         deselect_all_btn = QPushButton("Bỏ chọn tất cả")
@@ -464,7 +394,7 @@ class _SelectAccountsDialog(QDialog):
 
         if not rows:
             empty_lbl = QLabel("Chưa có tài khoản khả dụng để chạy tác vụ.")
-            empty_lbl.setStyleSheet("color: #66718a; font-style: italic;")
+            empty_lbl.setStyleSheet(f"color: {COLORS['text_muted']}; font-style: italic;")
             item_layout.addWidget(empty_lbl)
 
         item_layout.addStretch()
@@ -475,8 +405,10 @@ class _SelectAccountsDialog(QDialog):
         bottom.addStretch()
         cancel_btn = QPushButton("Hủy")
         cancel_btn.clicked.connect(self.reject)
-        confirm_btn = QPushButton("🚀 Bắt đầu chạy ngay")
+        confirm_btn = QPushButton("Bắt đầu chạy")
         confirm_btn.setObjectName("primary")
+        confirm_btn.setIcon(icon("play", "#FFFFFF", 13))
+        confirm_btn.setIconSize(QSize(13, 13))
         confirm_btn.clicked.connect(self._on_confirm)
         bottom.addWidget(cancel_btn)
         bottom.addWidget(confirm_btn)
@@ -519,8 +451,8 @@ class _SelectAccountsDialog(QDialog):
         if not hasattr(self, "_camp_target_type_combo"):
             return
         is_collected = self._camp_target_type_combo.currentData() == "collected"
-        self._camp_collected_panel.setVisible(is_collected)
-        self._camp_manual_panel.setVisible(not is_collected)
+        self._campaign_form.setRowVisible(self._camp_collected_panel, is_collected)
+        self._campaign_form.setRowVisible(self._camp_manual_panel, not is_collected)
         self._refresh_campaign_targets_preview()
 
     def _refresh_campaign_targets_preview(self) -> None:
@@ -724,7 +656,6 @@ class TasksTab(QWidget):
         self._db = db or get_database()
         self._entitlements = entitlements or {}
 
-        # Thread-safe event bridge
         self._bridge = _EngineBridge()
         self._bridge.job_event_received.connect(self._on_event_received)
         self._bridge.job_status_changed.connect(self._on_status_changed)
@@ -734,7 +665,6 @@ class TasksTab(QWidget):
         self._engine.add_status_listener(self._bridge.job_status_changed.emit)
         self._engine.add_queue_listener(self._bridge.queue_updated.emit)
 
-        # Local cache for table row mapping: job_id -> table row index
         self._job_row_map: dict[str, int] = {}
 
         self._build_ui()
@@ -742,137 +672,91 @@ class TasksTab(QWidget):
         self.refresh()
 
     def _build_ui(self) -> None:
-        self.setStyleSheet("""
-            QLabel { color: #1d2640; font-size: 13px; }
-            QLabel#title { font-size: 18px; font-weight: 700; color: #1d2640; }
-            QLabel#section-title { font-size: 14px; font-weight: 700; color: #1d2640; }
-            QLabel#muted { color: #66718a; }
-            QTableWidget {
-                border: 1px solid #d8deea;
-                border-radius: 6px;
-                background-color: #ffffff;
-                color: #1d2640;
-                font-size: 13px;
-                gridline-color: #eaedf4;
-                selection-background-color: #ede9fe;
-                selection-color: #3b28cc;
-            }
-            QTableWidget::viewport {
-                background-color: #ffffff;
-            }
-            QTableCornerButton::section {
-                background-color: #f0f2f8;
-                border: 1px solid #d8deea;
-            }
-            QHeaderView {
-                background-color: #f0f2f8;
-                background: #f0f2f8;
-                border: none;
-            }
-            QHeaderView::section {
-                background-color: #f0f2f8;
-                color: #1d2640;
-                padding: 7px 6px;
-                border: none;
-                border-bottom: 2px solid #d8deea;
-                border-right: 1px solid #e2e6ef;
-                font-weight: 700;
-                font-size: 13px;
-            }
-            QPushButton { min-height: 32px; padding: 0 12px; border-radius: 6px;
-                          border: 1px solid #d8deea; background: white; color: #33405a; font-size: 13px; }
-            QPushButton:hover { background: #f2f0ff; }
-            QPushButton#primary { background: #5145ce; color: white; border: none; font-weight: 700; }
-            QPushButton#primary:hover { background: #4034b3; }
-            QPushButton#primary:disabled { background: #aaa5dc; }
-            QPushButton#danger { color: #a52a43; border-color: #f0d2d9; background: white; }
-            QPushButton#danger:hover { background: #fdf0f3; }
-            QPushButton#warning { color: #b45309; border-color: #fde68a; background: #fffbeb; font-weight: 600; }
-            QPushButton#warning:hover { background: #fef3c7; }
-            QPushButton#success { color: #15803d; border-color: #bbf7d0; background: #f0fdf4; font-weight: 600; }
-            QPushButton#success:hover { background: #dcfce7; }
-            QPushButton#view { background: #ede9fe; color: #5145ce; border: 1px solid #c4b5fd; font-weight: 700; }
-            QPushButton#view:hover { background: #ddd6fe; }
-            QPushButton#view_active { background: #5145ce; color: white; border: none; font-weight: 700; }
-            QPushButton#view_active:hover { background: #4034b3; }
-            QComboBox {
-                min-height: 32px;
-                padding: 0 10px;
-                border: 1px solid #d8deea;
-                border-radius: 6px;
-                background-color: #ffffff;
-                color: #1d2640;
-                font-size: 13px;
-            }
-            QComboBox QAbstractItemView {
-                background-color: #ffffff;
-                color: #1d2640;
-                border: 1px solid #d8deea;
-                selection-background-color: #ede9fe;
-                selection-color: #3b28cc;
-            }
-            QFrame#card { background: white; border: 1px solid #e2e6ef; border-radius: 12px; }
-            QProgressBar { border: 1px solid #d8deea; border-radius: 4px; text-align: center;
-                           background: #f8f9fc; height: 16px; font-size: 11px; font-weight: 600; color: #1d2640; }
-            QProgressBar::chunk { background-color: #5145ce; border-radius: 3px; }
-        """)
-
         root_layout = QVBoxLayout(self)
-        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setContentsMargins(24, 18, 24, 16)
         root_layout.setSpacing(12)
 
-        main_card = QFrame()
-        main_card.setObjectName("card")
-        card_layout = QVBoxLayout(main_card)
-        card_layout.setContentsMargins(18, 16, 18, 16)
-        card_layout.setSpacing(12)
-
         # -------------------------------------------------------------------
-        # TOP TOOLBAR: Quick campaign creation & Global controls
+        # Page Header & Global Controls
         # -------------------------------------------------------------------
-        top_bar = QHBoxLayout()
-        top_bar.setSpacing(10)
+        header_row = QHBoxLayout()
+        header_row.setSpacing(10)
 
+        title_col = QVBoxLayout()
+        title_col.setSpacing(3)
         title = QLabel("Tác vụ & Chiến dịch")
-        title.setObjectName("title")
-        top_bar.addWidget(title)
+        title.setObjectName("page-title")
+        title_col.addWidget(title)
 
-        top_bar.addSpacing(15)
+        slot_row = QHBoxLayout()
+        slot_row.setContentsMargins(0, 0, 0, 0)
+        slot_row.setSpacing(6)
+        self._slot_dot = QLabel()
+        self._slot_dot.setPixmap(status_dot_icon(COLORS["text_muted"], 8).pixmap(8, 8))
+        self._slot_dot.setFixedSize(10, 10)
+        slot_row.addWidget(self._slot_dot)
 
-        top_bar.addWidget(QLabel("Tác vụ:"))
-        self._task_kind_combo = QComboBox()
-        self._task_kind_combo.addItem("Dummy Test (10 bước giả lập)", "dummy_test")
-        top_bar.addWidget(self._task_kind_combo)
-
-        self._launch_btn = QPushButton("🚀 Chạy ngay cho tài khoản…")
-        self._launch_btn.setObjectName("primary")
-        self._launch_btn.clicked.connect(self._open_launch_dialog)
-        top_bar.addWidget(self._launch_btn)
-
-        top_bar.addStretch(1)
-
-        # Global Control Buttons
-        self._start_all_btn = QPushButton("▶ Chạy tất cả")
-        self._start_all_btn.setObjectName("success")
-        self._start_all_btn.clicked.connect(self._engine.start_all)
-        top_bar.addWidget(self._start_all_btn)
-
-        self._pause_all_btn = QPushButton("⏸ Tạm dừng tất cả")
-        self._pause_all_btn.setObjectName("warning")
-        self._pause_all_btn.clicked.connect(self._engine.pause_all)
-        top_bar.addWidget(self._pause_all_btn)
-
-        self._stop_all_btn = QPushButton("⏹ Dừng tất cả")
-        self._stop_all_btn.setObjectName("danger")
-        self._stop_all_btn.clicked.connect(self._confirm_stop_all)
-        top_bar.addWidget(self._stop_all_btn)
-
-        card_layout.addLayout(top_bar)
-
-        # Slot Quota Status Header
         self._slot_status_label = QLabel("Đang tải thông tin luồng…")
-        self._slot_status_label.setStyleSheet("color: #493dbd; font-weight: 650; font-size: 13px;")
-        card_layout.addWidget(self._slot_status_label)
+        self._slot_status_label.setObjectName("page-subtitle")
+        slot_row.addWidget(self._slot_status_label)
+        slot_row.addStretch()
+        title_col.addLayout(slot_row)
+        header_row.addLayout(title_col, 1)
+
+        self._start_all_btn = QPushButton("Chạy tất cả")
+        self._start_all_btn.setObjectName("success")
+        self._start_all_btn.setIcon(icon("play", COLORS["success"], 13))
+        self._start_all_btn.setIconSize(QSize(13, 13))
+        self._start_all_btn.clicked.connect(self._engine.start_all)
+        header_row.addWidget(self._start_all_btn)
+
+        self._pause_all_btn = QPushButton("Tạm dừng tất cả")
+        self._pause_all_btn.setObjectName("warning")
+        self._pause_all_btn.setIcon(icon("pause", COLORS["warning"], 13))
+        self._pause_all_btn.setIconSize(QSize(13, 13))
+        self._pause_all_btn.clicked.connect(self._engine.pause_all)
+        header_row.addWidget(self._pause_all_btn)
+
+        self._stop_all_btn = QPushButton("Dừng tất cả")
+        self._stop_all_btn.setObjectName("danger")
+        self._stop_all_btn.setIcon(icon("square", COLORS["danger"], 13))
+        self._stop_all_btn.setIconSize(QSize(13, 13))
+        self._stop_all_btn.clicked.connect(self._confirm_stop_all)
+        header_row.addWidget(self._stop_all_btn)
+
+        root_layout.addLayout(header_row)
+
+        # -------------------------------------------------------------------
+        # Campaign Launch Toolbar
+        # -------------------------------------------------------------------
+        launch_bar = QHBoxLayout()
+        launch_bar.setSpacing(8)
+
+        kind_lbl = QLabel("Loại tác vụ:")
+        kind_lbl.setObjectName("muted")
+        launch_bar.addWidget(kind_lbl)
+
+        self._task_kind_combo = QComboBox()
+        self._task_kind_combo.setMinimumWidth(190)
+        self._task_kind_combo.addItem("Dummy Test (10 bước giả lập)", "dummy_test")
+        launch_bar.addWidget(self._task_kind_combo, 1)
+
+        self._launch_btn = QPushButton("Khởi tạo chiến dịch")
+        self._launch_btn.setObjectName("primary")
+        self._launch_btn.setIcon(icon("plus", "#FFFFFF", 14))
+        self._launch_btn.setIconSize(QSize(14, 14))
+        self._launch_btn.clicked.connect(self._open_launch_dialog)
+        launch_bar.addWidget(self._launch_btn)
+
+        launch_bar.addStretch(1)
+
+        refresh_jobs_btn = QPushButton("Làm mới")
+        refresh_jobs_btn.setIcon(icon("refresh", COLORS["text_secondary"], 13))
+        refresh_jobs_btn.setIconSize(QSize(13, 13))
+        refresh_jobs_btn.clicked.connect(self.refresh_jobs_table)
+        launch_bar.addWidget(refresh_jobs_btn)
+
+        root_layout.addLayout(launch_bar)
 
         # -------------------------------------------------------------------
         # SPLITTER: Top = Jobs Table, Bottom = Real-time Logs
@@ -883,44 +767,44 @@ class TasksTab(QWidget):
         # Top section: Jobs Table
         jobs_container = QWidget()
         jobs_vbox = QVBoxLayout(jobs_container)
-        jobs_vbox.setContentsMargins(0, 0, 0, 0)
+        jobs_vbox.setContentsMargins(0, 0, 0, 4)
         jobs_vbox.setSpacing(6)
 
         jobs_header = QHBoxLayout()
-        jobs_title = QLabel("Danh sách tác vụ:")
+        jobs_title = QLabel("Danh sách tác vụ")
         jobs_title.setObjectName("section-title")
         jobs_header.addWidget(jobs_title)
         jobs_header.addStretch()
-        refresh_jobs_btn = QPushButton("🔄 Tải lại danh sách")
-        refresh_jobs_btn.clicked.connect(self.refresh_jobs_table)
-        jobs_header.addWidget(refresh_jobs_btn)
         jobs_vbox.addLayout(jobs_header)
 
         self._jobs_table = QTableWidget()
         self._jobs_table.setColumnCount(7)
         self._jobs_table.setHorizontalHeaderLabels([
-            "Mã Job", "Tài khoản", "Tác vụ", "Tiến độ", "Trạng thái", "Bắt đầu lúc", "Thao tác"
+            "Mã Job", "Tài khoản", "Tác vụ", "Tiến độ", "Trạng thái", "Bắt đầu", "Thao tác"
         ])
         self._jobs_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self._jobs_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self._jobs_table.setAlternatingRowColors(True)
+        self._jobs_table.setShowGrid(False)
         self._jobs_table.verticalHeader().setVisible(False)
+        self._jobs_table.verticalHeader().setDefaultSectionSize(36)
 
         j_header = self._jobs_table.horizontalHeader()
         j_header.setStretchLastSection(False)
-        j_header.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)  # Mã Job
-        j_header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)      # Tài khoản
-        j_header.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)  # Tác vụ
-        j_header.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)        # Tiến độ
-        j_header.setSectionResizeMode(4, QHeaderView.ResizeMode.Interactive)  # Trạng thái
-        j_header.setSectionResizeMode(5, QHeaderView.ResizeMode.Interactive)  # Bắt đầu lúc
-        j_header.setSectionResizeMode(6, QHeaderView.ResizeMode.Fixed)        # Thao tác
+        j_header.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
+        j_header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        j_header.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
+        j_header.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        j_header.setSectionResizeMode(4, QHeaderView.ResizeMode.Interactive)
+        j_header.setSectionResizeMode(5, QHeaderView.ResizeMode.Interactive)
+        j_header.setSectionResizeMode(6, QHeaderView.ResizeMode.Interactive)
 
-        self._jobs_table.setColumnWidth(0, 90)   # Mã Job
-        self._jobs_table.setColumnWidth(2, 140)  # Tác vụ
-        self._jobs_table.setColumnWidth(3, 130)  # Tiến độ
-        self._jobs_table.setColumnWidth(4, 115)  # Trạng thái
-        self._jobs_table.setColumnWidth(5, 95)   # Bắt đầu lúc
-        self._jobs_table.setColumnWidth(6, 210)  # Thao tác
+        self._jobs_table.setColumnWidth(0, 78)
+        self._jobs_table.setColumnWidth(2, 124)
+        self._jobs_table.setColumnWidth(3, 108)
+        self._jobs_table.setColumnWidth(4, 102)
+        self._jobs_table.setColumnWidth(5, 76)
+        self._jobs_table.setColumnWidth(6, 210)
         jobs_vbox.addWidget(self._jobs_table, 1)
 
         splitter.addWidget(jobs_container)
@@ -932,20 +816,20 @@ class TasksTab(QWidget):
         logs_vbox.setSpacing(6)
 
         logs_header = QHBoxLayout()
-        logs_title = QLabel("Nhật ký thực thi thời gian thực (Real-time Logs):")
+        logs_title = QLabel("Nhật ký thực thi thời gian thực")
         logs_title.setObjectName("section-title")
         logs_header.addWidget(logs_title)
-
         logs_header.addStretch()
 
         self._auto_scroll_cb = QCheckBox("Tự động cuộn")
         self._auto_scroll_cb.setChecked(True)
         logs_header.addWidget(self._auto_scroll_cb)
 
-        clear_logs_btn = QPushButton("🗑 Xóa màn hình log")
+        clear_logs_btn = QPushButton("Xóa log")
+        clear_logs_btn.setIcon(icon("trash", COLORS["text_secondary"], 13))
+        clear_logs_btn.setIconSize(QSize(13, 13))
         clear_logs_btn.clicked.connect(self._clear_logs)
         logs_header.addWidget(clear_logs_btn)
-
         logs_vbox.addLayout(logs_header)
 
         self._logs_table = QTableWidget()
@@ -955,29 +839,30 @@ class TasksTab(QWidget):
         ])
         self._logs_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self._logs_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self._logs_table.setAlternatingRowColors(True)
+        self._logs_table.setShowGrid(False)
         self._logs_table.verticalHeader().setVisible(False)
+        self._logs_table.verticalHeader().setDefaultSectionSize(30)
 
         l_header = self._logs_table.horizontalHeader()
         l_header.setStretchLastSection(True)
-        l_header.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)  # Thời gian
-        l_header.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)  # Mã Job
-        l_header.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)  # Tài khoản
-        l_header.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)  # Mức độ
-        l_header.setSectionResizeMode(4, QHeaderView.ResizeMode.Interactive)  # Mã sự kiện
-        l_header.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)      # Nội dung chi tiết
+        l_header.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
+        l_header.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
+        l_header.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
+        l_header.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
+        l_header.setSectionResizeMode(4, QHeaderView.ResizeMode.Interactive)
+        l_header.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
 
-        self._logs_table.setColumnWidth(0, 150)
-        self._logs_table.setColumnWidth(1, 85)
+        self._logs_table.setColumnWidth(0, 148)
+        self._logs_table.setColumnWidth(1, 82)
         self._logs_table.setColumnWidth(2, 130)
-        self._logs_table.setColumnWidth(3, 85)
+        self._logs_table.setColumnWidth(3, 86)
         self._logs_table.setColumnWidth(4, 150)
         logs_vbox.addWidget(self._logs_table, 1)
 
         splitter.addWidget(logs_container)
-        splitter.setSizes([340, 240])
-
-        card_layout.addWidget(splitter, 1)
-        root_layout.addWidget(main_card)
+        splitter.setSizes([350, 240])
+        root_layout.addWidget(splitter, 1)
 
     # -----------------------------------------------------------------------
     # Data Refresh & Rendering
@@ -992,27 +877,34 @@ class TasksTab(QWidget):
     def _update_slot_status(self) -> None:
         active = self._engine.active_worker_count
         max_w = self._engine.max_workers
+        dot_color = COLORS["success"] if active > 0 else COLORS["text_muted"]
+        self._slot_dot.setPixmap(status_dot_icon(dot_color, 8).pixmap(8, 8))
         self._slot_status_label.setText(
-            f"⚡ Số luồng đang chạy: {active} / {max_w}  ·  (Giới hạn tối đa theo gói cước: {max_w} luồng)"
+            f"Đang chạy: {active} / {max_w} luồng · Giới hạn gói {max_w}"
         )
 
     def refresh_jobs_table(self) -> None:
         """Reload all jobs from engine database."""
         jobs = self._engine.get_all_jobs(limit=250)
         self._job_row_map.clear()
+        self._jobs_table.clearContents()
+        self._jobs_table.setRowCount(0)
         self._jobs_table.setRowCount(len(jobs))
 
         for row_idx, job in enumerate(jobs):
             self._job_row_map[job.id] = row_idx
             self._render_job_row(row_idx, job)
+        self._jobs_table.updateGeometries()
 
     def _render_job_row(self, row_idx: int, job: Job) -> None:
+        m_font = mono_font(9)
+
         # Col 0: ID ngắn
-        short_id = job.id[:8]
-        id_item = QTableWidgetItem(short_id)
+        id_item = QTableWidgetItem(job.id[:8])
+        id_item.setFont(m_font)
         id_item.setToolTip(job.id)
         id_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-        id_item.setForeground(QColor("#1d2640"))
+        id_item.setForeground(QColor(COLORS["text_secondary"]))
         self._jobs_table.setItem(row_idx, 0, id_item)
 
         # Col 1: Account
@@ -1020,30 +912,32 @@ class TasksTab(QWidget):
         if job.account_username:
             acct_text += f" ({job.account_username})"
         acct_item = QTableWidgetItem(acct_text)
-        acct_item.setForeground(QColor("#1d2640"))
+        acct_item.setForeground(QColor(COLORS["text_primary"]))
         self._jobs_table.setItem(row_idx, 1, acct_item)
 
         # Col 2: Task Kind
         kind_item = QTableWidgetItem(job.kind)
-        kind_item.setForeground(QColor("#1d2640"))
+        kind_item.setFont(m_font)
+        kind_item.setForeground(QColor(COLORS["text_secondary"]))
         self._jobs_table.setItem(row_idx, 2, kind_item)
 
-        # Col 3: Progress Bar Widget
+        # Col 3: Progress Bar inside transparent wrapper
+        p_wrap = QWidget()
+        p_wrap.setStyleSheet("background: transparent;")
+        p_layout = QHBoxLayout(p_wrap)
+        p_layout.setContentsMargins(6, 8, 6, 8)
         progress_bar = QProgressBar()
         progress_bar.setRange(0, 100)
-        pct = int(round(job.progress_percent))
+        pct = 100 if job.status == JobStatus.COMPLETED else int(round(job.progress_percent))
         progress_bar.setValue(pct)
-        if job.status == JobStatus.COMPLETED:
-            progress_bar.setValue(100)
-        self._jobs_table.setCellWidget(row_idx, 3, progress_bar)
+        p_layout.addWidget(progress_bar)
+        self._jobs_table.setCellWidget(row_idx, 3, p_wrap)
 
-        # Col 4: Status Badge
+        # Col 4: Status dot + label (clean dark row, no pastel block)
         status_text = _STATUS_VN.get(job.status, job.status.value)
-        status_item = QTableWidgetItem(status_text)
-        status_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-        fg_col, bg_col = _STATUS_COLORS.get(job.status, ("#000000", "#ffffff"))
+        fg_col, dot_col = _STATUS_COLORS.get(job.status, (COLORS["text_primary"], COLORS["text_muted"]))
+        status_item = QTableWidgetItem(status_dot_icon(dot_col, 9), status_text)
         status_item.setForeground(QColor(fg_col))
-        status_item.setBackground(QColor(bg_col))
         self._jobs_table.setItem(row_idx, 4, status_item)
 
         # Col 5: Started At
@@ -1051,52 +945,65 @@ class TasksTab(QWidget):
         if started_text and "T" in started_text:
             started_text = started_text.split("T")[1][:8]
         started_item = QTableWidgetItem(started_text or "—")
+        started_item.setFont(m_font)
         started_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-        started_item.setForeground(QColor("#1d2640"))
+        started_item.setForeground(QColor(COLORS["text_secondary"]))
         self._jobs_table.setItem(row_idx, 5, started_item)
 
-        # Col 6: Actions Widget
+        # Col 6: Compact Actions Widget
         actions_widget = QWidget()
+        actions_widget.setStyleSheet("background: transparent;")
         act_layout = QHBoxLayout(actions_widget)
-        act_layout.setContentsMargins(4, 2, 4, 2)
-        act_layout.setSpacing(6)
+        act_layout.setContentsMargins(4, 4, 4, 4)
+        act_layout.setSpacing(5)
+
+        def make_btn(text: str, ico: str, ico_color: str, obj_name: str = "") -> QPushButton:
+            b = QPushButton(text)
+            if obj_name:
+                b.setObjectName(obj_name)
+            b.setProperty("compact", True)
+            b.setIcon(icon(ico, ico_color, 12))
+            b.setIconSize(QSize(12, 12))
+            return b
 
         job_id = job.id
         if job.status == JobStatus.RUNNING:
             bm = BrowserManager.get_instance()
             if bm.has_session(job_id):
                 is_vis = bm.is_visible(job_id)
-                view_btn = QPushButton("👁 Ẩn" if is_vis else "👁 Xem")
-                view_btn.setObjectName("view_active" if is_vis else "view")
-                view_btn.setToolTip("Ẩn cửa sổ trình duyệt xuống chạy ngầm" if is_vis else "Mở cửa sổ trình duyệt lên xem trực tiếp")
+                view_btn = make_btn(
+                    "Ẩn" if is_vis else "Xem",
+                    "eye_off" if is_vis else "eye",
+                    "#FFFFFF" if is_vis else "#A5B0F8",
+                    "view_active" if is_vis else "view",
+                )
+                view_btn.setToolTip(
+                    "Ẩn cửa sổ trình duyệt xuống chạy ngầm"
+                    if is_vis
+                    else "Mở cửa sổ trình duyệt lên xem trực tiếp"
+                )
                 view_btn.clicked.connect(lambda _, jid=job_id: self._toggle_browser_view(jid))
                 act_layout.addWidget(view_btn)
 
-            pause_btn = QPushButton("⏸ Tạm dừng")
-            pause_btn.setObjectName("warning")
+            pause_btn = make_btn("Tạm dừng", "pause", COLORS["warning"], "warning")
             pause_btn.clicked.connect(lambda _, jid=job_id: self._engine.pause_job(jid))
-            stop_btn = QPushButton("⏹ Dừng")
-            stop_btn.setObjectName("danger")
+            stop_btn = make_btn("Dừng", "square", COLORS["danger"], "danger")
             stop_btn.clicked.connect(lambda _, jid=job_id: self._engine.stop_job(jid))
             act_layout.addWidget(pause_btn)
             act_layout.addWidget(stop_btn)
         elif job.status == JobStatus.PAUSED:
-            resume_btn = QPushButton("▶ Tiếp tục")
-            resume_btn.setObjectName("success")
+            resume_btn = make_btn("Tiếp tục", "play", COLORS["success"], "success")
             resume_btn.clicked.connect(lambda _, jid=job_id: self._engine.resume_job(jid))
-            stop_btn = QPushButton("⏹ Dừng")
-            stop_btn.setObjectName("danger")
+            stop_btn = make_btn("Dừng", "square", COLORS["danger"], "danger")
             stop_btn.clicked.connect(lambda _, jid=job_id: self._engine.stop_job(jid))
             act_layout.addWidget(resume_btn)
             act_layout.addWidget(stop_btn)
         elif job.status == JobStatus.QUEUED:
-            stop_btn = QPushButton("Hủy")
-            stop_btn.setObjectName("danger")
+            stop_btn = make_btn("Hủy", "x", COLORS["danger"], "danger")
             stop_btn.clicked.connect(lambda _, jid=job_id: self._engine.stop_job(jid))
             act_layout.addWidget(stop_btn)
         else:
-            # Completed, Stopped, Failed, Interrupted: Option to re-run
-            rerun_btn = QPushButton("🔄 Chạy lại")
+            rerun_btn = make_btn("Chạy lại", "refresh", COLORS["text_primary"])
             rerun_btn.clicked.connect(lambda _, j=job: self._rerun_job(j))
             act_layout.addWidget(rerun_btn)
 
@@ -1107,92 +1014,98 @@ class TasksTab(QWidget):
         """Reload recent event logs from database."""
         events = self._engine.get_recent_events(limit=150)
         self._logs_table.setRowCount(len(events))
-        # Events returned descending, render top-to-bottom
         for row_idx, ev in enumerate(events):
             self._render_log_row(row_idx, ev)
 
     def _render_log_row(self, row_idx: int, ev: JobEvent) -> None:
+        m_font = mono_font(8)
+
         # Col 0: Timestamp
         ts = ev.created_at
         if ts and "T" in ts:
             ts = ts.replace("T", " ")[:19]
         ts_item = QTableWidgetItem(ts)
-        ts_item.setForeground(QColor("#1d2640"))
+        ts_item.setFont(m_font)
+        ts_item.setForeground(QColor(COLORS["text_muted"]))
         self._logs_table.setItem(row_idx, 0, ts_item)
 
         # Col 1: Job ID
         jid_item = QTableWidgetItem(ev.job_id[:8])
+        jid_item.setFont(m_font)
         jid_item.setToolTip(ev.job_id)
-        jid_item.setForeground(QColor("#1d2640"))
+        jid_item.setForeground(QColor(COLORS["text_secondary"]))
         self._logs_table.setItem(row_idx, 1, jid_item)
 
         # Col 2: Account
         acct_item = QTableWidgetItem(ev.account_uid or "System")
-        acct_item.setForeground(QColor("#1d2640"))
+        acct_item.setFont(m_font)
+        acct_item.setForeground(QColor(COLORS["text_primary"]))
         self._logs_table.setItem(row_idx, 2, acct_item)
 
         # Col 3: Level Badge
-        lvl_item = QTableWidgetItem(ev.level.value.upper())
-        lvl_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-        color_hex = _LEVEL_COLORS.get(ev.level, "#1d2640")
+        color_hex = _LEVEL_COLORS.get(ev.level, COLORS["text_secondary"])
+        lvl_item = QTableWidgetItem(status_dot_icon(color_hex, 8), ev.level.value.upper())
+        lvl_item.setFont(m_font)
         lvl_item.setForeground(QColor(color_hex))
         self._logs_table.setItem(row_idx, 3, lvl_item)
 
         # Col 4: Event Code
         code_item = QTableWidgetItem(ev.event_code)
-        code_item.setForeground(QColor("#1d2640"))
+        code_item.setFont(m_font)
+        code_item.setForeground(QColor(COLORS["text_secondary"]))
         self._logs_table.setItem(row_idx, 4, code_item)
 
         # Col 5: Message
         msg_item = QTableWidgetItem(ev.message)
-        msg_item.setForeground(QColor("#1d2640"))
+        msg_item.setForeground(QColor(COLORS["text_primary"]))
         self._logs_table.setItem(row_idx, 5, msg_item)
 
     # -----------------------------------------------------------------------
-    # Signal Handlers (Gui Thread)
+    # Signal Handlers (GUI Thread)
     # -----------------------------------------------------------------------
 
     @pyqtSlot(object)
     def _on_event_received(self, event: JobEvent) -> None:
-        """Prepend or append new event to logs table smoothly."""
         row_idx = self._logs_table.rowCount()
         self._logs_table.insertRow(row_idx)
         self._render_log_row(row_idx, event)
-
         if self._auto_scroll_cb.isChecked():
             self._logs_table.scrollToBottom()
 
     @pyqtSlot(str, object, float)
     def _on_status_changed(self, job_id: str, status: JobStatus, progress: float) -> None:
-        """Update job status and progress bar in real-time."""
         self._update_slot_status()
         row_idx = self._job_row_map.get(job_id)
         if row_idx is not None and row_idx < self._jobs_table.rowCount():
-            # Update status badge
             status_text = _STATUS_VN.get(status, status.value)
-            status_item = QTableWidgetItem(status_text)
-            status_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            fg_col, bg_col = _STATUS_COLORS.get(status, ("#000000", "#ffffff"))
+            fg_col, dot_col = _STATUS_COLORS.get(status, (COLORS["text_primary"], COLORS["text_muted"]))
+            status_item = QTableWidgetItem(status_dot_icon(dot_col, 9), status_text)
             status_item.setForeground(QColor(fg_col))
-            status_item.setBackground(QColor(bg_col))
             self._jobs_table.setItem(row_idx, 4, status_item)
 
-            # Update progress bar if value provided
             if progress >= 0.0:
-                p_widget = self._jobs_table.cellWidget(row_idx, 3)
-                if isinstance(p_widget, QProgressBar):
-                    p_widget.setValue(int(round(progress)))
+                p_wrap = self._jobs_table.cellWidget(row_idx, 3)
+                if isinstance(p_wrap, QProgressBar):
+                    p_wrap.setValue(int(round(progress)))
+                elif p_wrap is not None:
+                    bar = p_wrap.findChild(QProgressBar)
+                    if bar is not None:
+                        bar.setValue(int(round(progress)))
 
-            # If finished or stopped, re-render actions cell
-            if status in (JobStatus.COMPLETED, JobStatus.STOPPED, JobStatus.FAILED, JobStatus.INTERRUPTED, JobStatus.PAUSED, JobStatus.RUNNING):
+            if status in (
+                JobStatus.COMPLETED,
+                JobStatus.STOPPED,
+                JobStatus.FAILED,
+                JobStatus.INTERRUPTED,
+                JobStatus.PAUSED,
+                JobStatus.RUNNING,
+            ):
                 self.refresh_jobs_table()
         else:
-            # New job appeared
             self.refresh_jobs_table()
 
     @pyqtSlot()
     def _on_queue_updated(self) -> None:
-        """Slot counts or queue length changed."""
         self._update_slot_status()
         self.refresh_jobs_table()
 
@@ -1201,7 +1114,6 @@ class TasksTab(QWidget):
     # -----------------------------------------------------------------------
 
     def _populate_task_kinds(self) -> None:
-        """Populate task selector dropdown based on user subscription entitlements."""
         current = self._task_kind_combo.currentData()
         self._task_kind_combo.blockSignals(True)
         self._task_kind_combo.clear()
@@ -1211,7 +1123,6 @@ class TasksTab(QWidget):
         for a in adapters:
             self._task_kind_combo.addItem(f"{a.display_name} [{a.kind}]", a.kind)
 
-        # Restore selection if still available
         idx = self._task_kind_combo.findData(current)
         if idx >= 0:
             self._task_kind_combo.setCurrentIndex(idx)
@@ -1220,7 +1131,6 @@ class TasksTab(QWidget):
         self._task_kind_combo.blockSignals(False)
 
     def _open_launch_dialog(self) -> None:
-        """Pick accounts and queue campaign with selected adapter."""
         features = self._entitlements.get("features", {})
         adapters = get_available_adapters(features)
         available_tasks: list[tuple[str, str, str]] = [
@@ -1240,7 +1150,8 @@ class TasksTab(QWidget):
         if dialog.exec() == QDialog.DialogCode.Accepted:
             selected_ids = dialog.get_selected_ids()
             if not selected_ids:
-                QMessageBox.information(self, "Chưa chọn", "Vui lòng tích chọn ít nhất 1 tài khoản.")
+                self._slot_dot.setPixmap(status_dot_icon(COLORS["warning"], 8).pixmap(8, 8))
+                self._slot_status_label.setText("Vui lòng tích chọn ít nhất 1 tài khoản để khởi chạy.")
                 return
 
             kind = dialog.get_selected_kind()
@@ -1255,25 +1166,18 @@ class TasksTab(QWidget):
                     self._engine.submit_job(aid, kind=kind, config=cfg)
                     for aid, cfg in per_acct_cfgs.items()
                 ]
-                QMessageBox.information(
-                    self,
-                    "Khởi tạo chiến dịch thành công",
-                    f"Đã phân bổ {summary.get('total_targets', 0)} mục tiêu (không trùng lặp) "
-                    f"cho {len(created_ids)} tài khoản.\n"
-                    f"Loại chiến dịch: {summary.get('campaign_mode', '')}\n"
-                    f"Hệ thống sẽ chạy đồng thời tối đa {self._engine.max_workers} luồng theo gói cước của bạn.",
+                status_msg = (
+                    f"Đã phân bổ {summary.get('total_targets', 0)} mục tiêu "
+                    f"cho {len(created_ids)} tài khoản ({summary.get('campaign_mode', '')})."
                 )
             else:
                 config = dialog.get_config()
                 created_ids = self._engine.submit_batch(selected_ids, kind=kind, config=config)
-                QMessageBox.information(
-                    self,
-                    "Khởi tạo chiến dịch thành công",
-                    f"Đã đưa {len(created_ids)} tác vụ vào hàng đợi thực thi.\n"
-                    f"Loại tác vụ: {kind}\n"
-                    f"Hệ thống sẽ chạy đồng thời tối đa {self._engine.max_workers} luồng theo gói cước của bạn.",
-                )
+                status_msg = f"Đã đưa {len(created_ids)} tác vụ ({kind}) vào hàng đợi thực thi."
+
             self.refresh()
+            self._slot_dot.setPixmap(status_dot_icon(COLORS["success"], 8).pixmap(8, 8))
+            self._slot_status_label.setText(status_msg)
 
     def _confirm_stop_all(self) -> None:
         confirm = QMessageBox.question(
@@ -1290,19 +1194,20 @@ class TasksTab(QWidget):
         self._logs_table.setRowCount(0)
 
     def update_max_workers(self, new_max: int) -> None:
-        """Propagate quota updates from license updates."""
         self._engine.update_max_workers(new_max)
         self._update_slot_status()
 
     def update_entitlements(self, entitlements: dict[str, Any]) -> None:
-        """Propagate quota & feature updates from license updates."""
         self._entitlements = entitlements
         new_max = int(entitlements.get("max_workers", 1))
         self.update_max_workers(new_max)
         self._populate_task_kinds()
 
     def _rerun_job(self, job: Job) -> None:
-        """Re-submit a finished/stopped job preserving its saved JSON configuration."""
+        if not job.account_id:
+            self._slot_dot.setPixmap(status_dot_icon(COLORS["warning"], 8).pixmap(8, 8))
+            self._slot_status_label.setText("Tài khoản của tác vụ này đã bị xóa, không thể chạy lại.")
+            return
         try:
             cfg = json.loads(job.config_json) if job.config_json else {}
         except (ValueError, TypeError):
@@ -1310,7 +1215,6 @@ class TasksTab(QWidget):
         self._engine.submit_job(job.account_id, job.kind, cfg)
 
     def _toggle_browser_view(self, job_id: str) -> None:
-        """Toggle browser window between hidden (background) and visible (on-screen)."""
         bm = BrowserManager.get_instance()
         bm.toggle_visibility(job_id)
         self.refresh_jobs_table()

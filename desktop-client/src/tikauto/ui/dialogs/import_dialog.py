@@ -4,18 +4,16 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from PyQt6.QtCore import Qt, QThread, pyqtSignal
+from PyQt6.QtCore import QSize, Qt, QThread, pyqtSignal
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
     QFileDialog,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QMessageBox,
     QPushButton,
-    QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
     QTextEdit,
@@ -29,15 +27,16 @@ from tikauto.core.accounts.importer import (
     ImportResult,
     RowStatus,
     commit_import,
-    parse_file,
     parse_text,
 )
+from tikauto.ui.icons import icon, status_dot_icon
+from tikauto.ui.theme import COLORS, mono_font
 
 _STATUS_COLORS = {
-    RowStatus.OK: QColor("#d4edda"),
-    RowStatus.DUPLICATE: QColor("#fff3cd"),
-    RowStatus.FORMAT_ERROR: QColor("#f8d7da"),
-    RowStatus.AMBIGUOUS: QColor("#ffe8cc"),
+    RowStatus.OK: COLORS["success"],
+    RowStatus.DUPLICATE: COLORS["warning"],
+    RowStatus.FORMAT_ERROR: COLORS["danger"],
+    RowStatus.AMBIGUOUS: "#FB923C",
 }
 _STATUS_LABELS = {
     RowStatus.OK: "OK",
@@ -99,99 +98,42 @@ class ImportDialog(QDialog):
         self._build_ui()
 
     def _build_ui(self) -> None:
-        self.setStyleSheet("""
-            QDialog { background: #f3f5fb; }
-            QLabel { color: #1d2640; font-size: 13px; }
-            QLabel#title { font-size: 17px; font-weight: 700; color: #1d2640; }
-            QLabel#summary { color: #3d4a63; font-weight: 600; }
-            QTextEdit { font-family: 'Consolas', 'Courier New', monospace; font-size: 13px;
-                        border: 1px solid #d8deea; border-radius: 6px; background-color: #ffffff;
-                        color: #1d2640; padding: 8px; }
-            QTableWidget {
-                border: 1px solid #d8deea;
-                border-radius: 6px;
-                background-color: #ffffff;
-                color: #1d2640;
-                font-size: 13px;
-                gridline-color: #eaedf4;
-                selection-background-color: #ede9fe;
-                selection-color: #3b28cc;
-            }
-            QTableWidget::viewport {
-                background-color: #ffffff;
-            }
-            QTableCornerButton::section {
-                background-color: #f0f2f8;
-                border: 1px solid #d8deea;
-            }
-            QHeaderView {
-                background-color: #f0f2f8;
-                background: #f0f2f8;
-                border: none;
-            }
-            QHeaderView::section {
-                background-color: #f0f2f8;
-                color: #1d2640;
-                padding: 6px 8px;
-                border: none;
-                border-bottom: 2px solid #d8deea;
-                border-right: 1px solid #e2e6ef;
-                font-weight: 700;
-                font-size: 13px;
-            }
-            QPushButton { min-height: 34px; padding: 0 14px; border-radius: 6px;
-                          border: 1px solid #d8deea; background: white; color: #33405a; font-size: 13px; }
-            QPushButton:hover { background: #f2f0ff; }
-            QPushButton#primary { background: #5145ce; color: white; border: none; font-weight: 700; }
-            QPushButton#primary:hover { background: #4034b3; }
-            QPushButton#primary:disabled { background: #aaa5dc; }
-            QComboBox {
-                min-height: 30px;
-                padding: 0 8px;
-                border: 1px solid #d8deea;
-                border-radius: 5px;
-                background-color: #ffffff;
-                color: #1d2640;
-                font-size: 13px;
-            }
-            QComboBox QAbstractItemView {
-                background-color: #ffffff;
-                color: #1d2640;
-                border: 1px solid #d8deea;
-                selection-background-color: #ede9fe;
-                selection-color: #3b28cc;
-            }
-        """)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 16)
         layout.setSpacing(12)
 
         title = QLabel("Nhập tài khoản hàng loạt")
-        title.setObjectName("title")
+        title.setObjectName("page-title")
         layout.addWidget(title)
 
         hint = QLabel(
             "Dán nội dung vào khung bên dưới hoặc chọn file .txt / .csv. "
             "Mỗi dòng là một tài khoản. Các cột phân cách bằng | hoặc Tab."
         )
+        hint.setObjectName("muted")
         hint.setWordWrap(True)
         layout.addWidget(hint)
 
         # Input area
         input_row = QHBoxLayout()
         self._text_input = QTextEdit()
+        self._text_input.setFont(mono_font(9))
         self._text_input.setPlaceholderText(
             "UID|Password|2FA|Cookie|Email|PassMail|Proxy\n"
             "12345678|mypass123|JBSWY3DPEHPK3PXP|cookie_data|user@mail.com|mailpass|http://1.2.3.4:8080"
         )
-        self._text_input.setMaximumHeight(140)
+        self._text_input.setMaximumHeight(132)
         input_row.addWidget(self._text_input, 1)
 
         btn_col = QVBoxLayout()
-        self._file_button = QPushButton("📂 Chọn file…")
+        self._file_button = QPushButton("Chọn file…")
+        self._file_button.setIcon(icon("folder_open", COLORS["text_secondary"], 13))
+        self._file_button.setIconSize(QSize(13, 13))
         self._file_button.clicked.connect(self._open_file)
         self._parse_button = QPushButton("Phân tích")
         self._parse_button.setObjectName("primary")
+        self._parse_button.setIcon(icon("sliders", "#FFFFFF", 13))
+        self._parse_button.setIconSize(QSize(13, 13))
         self._parse_button.clicked.connect(self._parse)
         btn_col.addWidget(self._file_button)
         btn_col.addWidget(self._parse_button)
@@ -203,11 +145,11 @@ class ImportDialog(QDialog):
         self._mapping_row = QHBoxLayout()
         self._mapping_combos: list[QComboBox] = []
         mapping_label = QLabel("Ánh xạ cột:")
-        mapping_label.setStyleSheet("font-weight: 700; color: #1d2640;")
+        mapping_label.setObjectName("section-title")
         self._mapping_row.addWidget(mapping_label)
         self._mapping_container = QHBoxLayout()
-        self._mapping_hint = QLabel("(Dán dữ liệu và nhấn nút 'Phân tích' ở trên để hệ thống tự động gán các cột)")
-        self._mapping_hint.setStyleSheet("color: #66718a; font-style: italic;")
+        self._mapping_hint = QLabel("(Dán dữ liệu và nhấn 'Phân tích' để hệ thống tự động nhận diện cột)")
+        self._mapping_hint.setStyleSheet(f"color: {COLORS['text_muted']}; font-style: italic;")
         self._mapping_container.addWidget(self._mapping_hint)
         self._mapping_row.addLayout(self._mapping_container, 1)
         self._remap_button = QPushButton("Áp dụng lại")
@@ -218,14 +160,17 @@ class ImportDialog(QDialog):
 
         # Summary
         self._summary_label = QLabel("")
-        self._summary_label.setObjectName("summary")
+        self._summary_label.setObjectName("section-title")
         layout.addWidget(self._summary_label)
 
         # Preview table
         self._table = QTableWidget()
         self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self._table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self._table.setAlternatingRowColors(True)
+        self._table.setShowGrid(False)
         self._table.verticalHeader().setVisible(False)
+        self._table.verticalHeader().setDefaultSectionSize(32)
         self._table.horizontalHeader().setStretchLastSection(True)
         layout.addWidget(self._table, 1)
 
@@ -236,6 +181,8 @@ class ImportDialog(QDialog):
         self._cancel_button.clicked.connect(self.reject)
         self._import_button = QPushButton("Nhập tài khoản")
         self._import_button.setObjectName("primary")
+        self._import_button.setIcon(icon("plus", "#FFFFFF", 13))
+        self._import_button.setIconSize(QSize(13, 13))
         self._import_button.setEnabled(False)
         self._import_button.clicked.connect(self._do_import)
         actions.addWidget(self._cancel_button)
@@ -297,13 +244,13 @@ class ImportDialog(QDialog):
             self._mapping_container.addWidget(combo)
         self._remap_button.setVisible(True)
 
-        # Summary text
+        # Summary text (plain text, zero emojis)
         self._summary_label.setText(
             f"Tổng: {len(preview.rows)} dòng  ·  "
-            f"✅ Hợp lệ: {preview.total_ok}  ·  "
-            f"⚠ Trùng: {preview.total_duplicate}  ·  "
-            f"❌ Lỗi: {preview.total_error}  ·  "
-            f"❓ Mơ hồ: {preview.total_ambiguous}"
+            f"Hợp lệ: {preview.total_ok}  ·  "
+            f"Trùng: {preview.total_duplicate}  ·  "
+            f"Lỗi: {preview.total_error}  ·  "
+            f"Mơ hồ: {preview.total_ambiguous}"
         )
 
         # Table
@@ -313,8 +260,9 @@ class ImportDialog(QDialog):
         self._table.setHorizontalHeaderLabels(headers)
         self._table.setRowCount(len(preview.rows))
 
+        m_font = mono_font(9)
         for row_idx, row in enumerate(preview.rows):
-            bg = _STATUS_COLORS.get(row.status, QColor("white"))
+            dot_color = _STATUS_COLORS.get(row.status, COLORS["text_muted"])
             items = [
                 str(row.line_number),
                 _STATUS_LABELS.get(row.status, "?"),
@@ -322,7 +270,6 @@ class ImportDialog(QDialog):
             ]
             for kind in preview.column_mapping:
                 val = row.values.get(kind, "")
-                # Mask secrets in preview
                 if kind in {ColumnKind.PASS, ColumnKind.COOKIE, ColumnKind.PASSMAIL,
                             ColumnKind.OAUTH2} and val:
                     val = val[:3] + "•" * max(0, len(val) - 3)
@@ -330,10 +277,15 @@ class ImportDialog(QDialog):
 
             for col_idx, text in enumerate(items):
                 item = QTableWidgetItem(text)
-                item.setBackground(bg)
-                item.setForeground(QColor("#1d2640"))
                 if col_idx == 1:
+                    item.setIcon(status_dot_icon(dot_color, 9))
+                    item.setForeground(QColor(dot_color))
+                elif col_idx == 0:
+                    item.setFont(m_font)
                     item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                    item.setForeground(QColor(COLORS["text_muted"]))
+                else:
+                    item.setForeground(QColor(COLORS["text_primary"]))
                 self._table.setItem(row_idx, col_idx, item)
 
         self._table.resizeColumnsToContents()

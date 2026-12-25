@@ -23,6 +23,8 @@ from tikauto.infrastructure.secret_store import (
     get_remembered_login,
     save_remembered_login,
 )
+from tikauto.ui.icons import make_brand_pixmap
+from tikauto.ui.theme import COLORS
 
 _ERROR_MESSAGES = {
     "INVALID_CREDENTIALS": "Tên đăng nhập hoặc mật khẩu chưa chính xác.",
@@ -80,76 +82,99 @@ class LoginWindow(QMainWindow):
             self.username_input.setFocus()
 
     def _build_ui(self) -> None:
-        self.setStyleSheet("""
-            QMainWindow { background: #f3f5fb; }
-            QLabel { color: #1d2640; font-size: 14px; }
-            QLabel#brand { color: #5145ce; font-size: 16px; font-weight: 700; }
-            QLabel#title { font-size: 27px; font-weight: 700; }
-            QLabel#subtitle, QLabel#hint { color: #66718a; }
-            QFrame#card { background: white; border: 1px solid #e2e6ef; border-radius: 16px; }
-            QLineEdit { min-height: 44px; padding: 0 12px; border: 1px solid #d8deea;
-                        border-radius: 8px; background-color: #ffffff; color: #1d2640;
-                        selection-background-color: #5145ce; selection-color: #ffffff;
-                        font-size: 14px; }
-            QLineEdit:!enabled { color: #1d2640; background-color: #f8f9fc; }
-            QLineEdit::placeholder { color: #778198; }
-            QLineEdit:focus { border: 1px solid #6555df; }
-            QCheckBox { spacing: 8px; color: #48546b; font-size: 14px; }
-            QPushButton#submit { min-height: 46px; border: 0; border-radius: 8px;
-                                 background: #5145ce; color: white; font-weight: 700; font-size: 15px; }
-            QPushButton#submit:hover { background: #4034b3; }
-            QPushButton#submit:disabled { background: #aaa5dc; }
-            QLabel#status { color: #5145ce; min-height: 22px; }
-        """)
         page = QWidget()
         outer = QVBoxLayout(page)
-        outer.setContentsMargins(30, 28, 30, 28)
+        outer.setContentsMargins(28, 28, 28, 28)
         outer.addStretch(1)
 
         card = QFrame()
-        card.setObjectName("card")
-        card.setMaximumWidth(430)
+        card.setObjectName("login-card")
+        card.setMaximumWidth(404)
+        card.setMinimumWidth(360)
         card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         form = QVBoxLayout(card)
-        form.setContentsMargins(30, 30, 30, 30)
-        form.setSpacing(15)
+        form.setContentsMargins(28, 28, 28, 26)
+        form.setSpacing(12)
 
-        brand = QLabel("AIO-TIKAUTO  /  DESKTOP")
-        brand.setObjectName("brand")
+        # Minimal brand row
+        brand_row = QHBoxLayout()
+        brand_row.setSpacing(10)
+        logo = QLabel()
+        logo.setPixmap(make_brand_pixmap(28))
+        logo.setFixedSize(28, 28)
+        brand_row.addWidget(logo)
+
+        brand_text = QLabel("AIO-TikAuto")
+        brand_text.setObjectName("brand-title")
+        brand_row.addWidget(brand_text)
+        brand_row.addStretch()
+
+        env_tag = QLabel("DESKTOP")
+        env_tag.setObjectName("kbd-hint")
+        brand_row.addWidget(env_tag)
+        form.addLayout(brand_row)
+
+        form.addSpacing(4)
+
         title = QLabel("Đăng nhập tài khoản")
-        title.setObjectName("title")
-        subtitle = QLabel("Đăng nhập để kiểm tra gói cước và kết nối thiết bị.")
-        subtitle.setObjectName("subtitle")
+        title.setObjectName("page-title")
+        form.addWidget(title)
+
+        subtitle = QLabel("Xác thực gói cước và kết nối thiết bị làm việc.")
+        subtitle.setObjectName("page-subtitle")
         subtitle.setWordWrap(True)
+        form.addWidget(subtitle)
+
+        form.addSpacing(4)
+
+        user_lbl = QLabel("USERNAME / EMAIL")
+        user_lbl.setObjectName("field-label")
+        form.addWidget(user_lbl)
 
         self.username_input = QLineEdit()
-        self.username_input.setPlaceholderText("Username hoặc email")
+        self.username_input.setMinimumHeight(38)
+        self.username_input.setPlaceholderText("Nhập username hoặc email")
         self.username_input.setAccessibleName("Username hoặc email")
         self.username_input.setMaxLength(254)
         self.username_input.returnPressed.connect(self._submit)
+        form.addWidget(self.username_input)
+
+        pass_lbl = QLabel("MẬT KHẨU")
+        pass_lbl.setObjectName("field-label")
+        form.addWidget(pass_lbl)
+
         self.password_input = QLineEdit()
-        self.password_input.setPlaceholderText("Mật khẩu")
+        self.password_input.setMinimumHeight(38)
+        self.password_input.setPlaceholderText("Nhập mật khẩu")
         self.password_input.setAccessibleName("Mật khẩu")
         self.password_input.setEchoMode(QLineEdit.EchoMode.Password)
         self.password_input.setMaxLength(1024)
         self.password_input.returnPressed.connect(self._submit)
+        form.addWidget(self.password_input)
+
         self.remember_checkbox = QCheckBox("Ghi nhớ đăng nhập trên máy này")
+        form.addWidget(self.remember_checkbox)
+
+        form.addSpacing(2)
+
         self.submit_button = QPushButton("Đăng nhập")
         self.submit_button.setObjectName("submit")
+        self.submit_button.setMinimumHeight(38)
         self.submit_button.clicked.connect(self._submit)
-        self.status_label = QLabel("")
-        self.status_label.setObjectName("status")
-        self.status_label.setWordWrap(True)
-        self.hint_label = QLabel("Thông tin đăng nhập được lưu an toàn trong Windows Credential Manager khi bạn bật ghi nhớ.")
-        self.hint_label.setObjectName("hint")
-        self.hint_label.setWordWrap(True)
+        form.addWidget(self.submit_button)
 
-        for widget in (
-            brand, title, subtitle, QLabel("USERNAME / EMAIL"), self.username_input,
-            QLabel("MẬT KHẨU"), self.password_input, self.remember_checkbox,
-            self.submit_button, self.status_label, self.hint_label,
-        ):
-            form.addWidget(widget)
+        self.status_label = QLabel("")
+        self.status_label.setStyleSheet(f"color: {COLORS['info']}; font-size: 12px; min-height: 18px;")
+        self.status_label.setWordWrap(True)
+        form.addWidget(self.status_label)
+
+        self.hint_label = QLabel(
+            "Thông tin đăng nhập được bảo vệ bằng Windows Credential Manager khi bật ghi nhớ."
+        )
+        self.hint_label.setObjectName("muted")
+        self.hint_label.setWordWrap(True)
+        form.addWidget(self.hint_label)
+
         centered = QHBoxLayout()
         centered.addStretch(1)
         centered.addWidget(card)
